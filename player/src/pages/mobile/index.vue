@@ -14,7 +14,7 @@ import { formatCount } from '@/utils/time'
 import {
   transformBanners,
   transformPlaylists,
-  transformSongs,
+  transformTopSongs,
   transformMVs,
   transformMVList,
   transformArtists,
@@ -72,7 +72,7 @@ const loadHomeData = () => loadSections(signal => [
     state.playlists = transformPlaylists(data as Record<string, unknown>, 6, t('home.playlistFallback'))
   }),
   personalizedNewsong({ limit: 6 }, signal).then(data => {
-    state.newSongs = transformSongs(data as Record<string, unknown>, 6)
+    state.newSongs = transformTopSongs(data as Record<string, unknown>, 6)
   }),
   personalizedMv({ limit: 4 }, signal).then(async data => {
     const mvs = transformMVs(data as Record<string, unknown>, 4)

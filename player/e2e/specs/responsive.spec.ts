@@ -51,6 +51,22 @@ test.describe('移动端响应式与可访问性', () => {
     }
   })
 
+  test('mobile home shows recovered new songs from the release gateway response', async ({ page }) => {
+    let recovered = false
+    await page.route('**/api/personalized/newsong?**', route => route.fulfill(recovered
+      ? { json: { code: 200, data: [{ id: 9001, name: 'Recovered new song', duration: 20, dt: 20000 }] } }
+      : { status: 503, json: { code: 503, error: { code: 'CHART_UPSTREAM_UNAVAILABLE' } } }
+    ))
+
+    await page.goto('/')
+    const retry = page.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    recovered = true
+    await retry.click()
+    await expect(page.getByText('Recovered new song', { exact: true })).toBeVisible()
+    await expect(retry).toHaveCount(0)
+  })
+
   test('移动端页面 lang 与 viewport 正确设置', async ({ page }) => {
     await page.goto('/')
     const meta = await page.evaluate(() => ({
