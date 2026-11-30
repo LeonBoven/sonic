@@ -1,5 +1,6 @@
 export default {
   home: {
+    sectionsUnavailable: 'ホームの一部のコンテンツを読み込めません。',
     recommendPlaylists: 'おすすめプレイリスト',
     hotSongs: '人気曲',
     playlistFallback: 'プレイリスト',
@@ -285,6 +286,7 @@ export default {
       themeModeDesc: 'テーマを選択',
       uiLanguage: '言語',
       uiLanguageDesc: '言語を選択',
+      preferDirectPlayback: '直接再生を優先',
       audioQuality: {
         title: '音質',
         desc: '再生音質を選択',

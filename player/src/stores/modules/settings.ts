@@ -114,6 +114,7 @@ export const useSettingsStore = defineStore('settings', {
     footerLyrics: FooterLyricsSettingsState
     audioVisualizer: AudioVisualizerSettingsState
     backgroundType: 'aurora' | 'colorbends' | 'ultimate' | 'shadowBling'
+    preferDirectPlayback: boolean
     audioQuality: AudioQuality
   } => ({
     aurora: {
@@ -164,6 +165,7 @@ export const useSettingsStore = defineStore('settings', {
       visualizerType: 'bars',
     },
     backgroundType: 'ultimate',
+    preferDirectPlayback: true,
     audioQuality: 'jymaster',
   }),
 

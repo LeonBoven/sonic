@@ -1,5 +1,6 @@
 export default {
   home: {
+    sectionsUnavailable: '部分首页内容暂时无法加载。',
     recommendPlaylists: '推荐歌单',
     hotSongs: '热门单曲',
     playlistFallback: '歌单',
@@ -270,6 +271,7 @@ export default {
       themeModeDesc: '选择界面主题',
       uiLanguage: '界面语言',
       uiLanguageDesc: '选择界面语言',
+      preferDirectPlayback: '优先直连播放',
       audioQuality: {
         title: '音质',
         desc: '选择播放音质',

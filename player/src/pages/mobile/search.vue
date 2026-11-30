@@ -26,7 +26,7 @@ import {
 } from '@/utils/transformers'
 import { formatCoverUrl } from '@/utils/imageUrl'
 import { clampPage, normalizePaginationTotal, unknownSearchNavigationTotal } from '@/utils/pagination'
-import { checkSearchPayload, classifySearchError, hasSearchTimeout, type SearchErrorKind } from '@/utils/searchErrors'
+import { isSearchTrackAvailable, checkSearchPayload, classifySearchError, hasSearchTimeout, type SearchErrorKind } from '@/utils/searchErrors'
 
 const creativeEffect = {
   prev: {
@@ -203,6 +203,8 @@ const syncQueryToUrl = (term: string) => {
 let suppressPagingFetch = false
 let searchAbort: AbortController | null = null
 let searchGeneration = 0
+const loadedSearchPages: Partial<Record<SearchTab, number>> = {}
+const activePage = () => ({ song: state.songPage, playlist: state.playlistPage, mv: state.mvPage })[state.tab]
 const invalidateSearchRequest = () => {
   searchAbort?.abort()
   searchAbort = null
@@ -215,9 +217,10 @@ const resetResults = () => {
   // cannot repopulate hidden results or overwrite the next query.
   invalidateSearchRequest()
   suppressPagingFetch = true
-  searchErrors.song = ''
-  searchErrors.playlist = ''
-  searchErrors.mv = ''
+  for (const tab of ['song', 'playlist', 'mv'] as const) {
+    searchErrors[tab] = ''
+    delete loadedSearchPages[tab]
+  }
   state.songs = []
   state.playlists = []
   state.mvs = []
@@ -241,7 +244,7 @@ const runSearch = async (keyword: string) => {
   globalStore.addSearchHistory(term)
   syncQueryToUrl(term)
   resetResults()
-  await searchAll()
+  await searchActiveTab()
 }
 
 const songTotalKnown = ref(true)
@@ -277,8 +280,8 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
   // 1. 优先调用 Sonic 统一多源 SHA 聚合与音质分级搜索网关
   try {
     const response = await fetch(
-      `/api/sonic/search/nexus?q=${encodeURIComponent(term)}&page=${state.songPage}&count=${state.songPageSize}${nocache ? '&nocache=1' : ''}`,
-      { signal, cache: nocache ? 'no-store' : undefined }
+      `/api/sonic/search/nexus?interactive=1&q=${encodeURIComponent(term)}&page=${state.songPage}&count=${state.songPageSize}${nocache ? '&nocache=1' : ''}`,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]), cache: nocache ? 'no-store' : undefined }
     )
     if (!response.ok) {
       throw Object.assign(new Error(`Sonic HTTP ${response.status}`), { status: response.status })
@@ -286,7 +289,8 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
     const sonicRes = await response.json()
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(sonicRes)
-    const tracks = Array.isArray(sonicRes?.data?.tracks) ? sonicRes.data.tracks : []
+    const rawTracks = Array.isArray(sonicRes?.data?.tracks) ? sonicRes.data.tracks : []
+    const tracks = rawTracks.filter(isSearchTrackAvailable)
     if (tracks.length > 0) {
       state.songs = tracks.map((t: any) => ({
         id: t.platformId || t.id,
@@ -315,7 +319,7 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
         resolvedArtist: t.resolvedArtist,
         liked: false,
       }))
-      const known = sonicRes?.data?.totalKnown !== false
+      const known = sonicRes?.data?.totalKnown !== false && tracks.length === rawTracks.length
       const total = known ? sonicRes?.data?.total ?? tracks.length :
         unknownSearchNavigationTotal(state.songPage, state.songPageSize, tracks.length, sonicRes.data.hasMore)
       applyPageTotal('songTotal', 'songPage', state.songPageSize, total, tracks.length, known)
@@ -341,6 +345,13 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
     lastError = classifySearchError(err)
   }
 
+  if (lastError === 'rateLimited') {
+    state.songs = []
+    state.songTotal = 0
+    searchErrors.song = lastError
+    return
+  }
+
   // 2. 备用兜底检索通道
   try {
     const res = await cloudSearch({
@@ -349,7 +360,7 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
       limit: state.songPageSize,
       offset: (state.songPage - 1) * state.songPageSize,
       ...(nocache ? { nocache: 1 } : {}),
-    }, signal)
+    }, AbortSignal.any([signal, AbortSignal.timeout(3000)]))
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(res, 'songs')
     const { songs, total } = transformSearchSongs(res as Record<string, unknown>)
@@ -382,7 +393,7 @@ const fetchPlaylists = async (signal: AbortSignal, generation: number) => {
       type: 1000,
       limit: state.playlistPageSize,
       offset: (state.playlistPage - 1) * state.playlistPageSize,
-    }, signal)
+    }, AbortSignal.any([signal, AbortSignal.timeout(3000)]))
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(res, 'playlists')
     const { playlists, total } = transformSearchPlaylists(res as Record<string, unknown>)
@@ -404,7 +415,7 @@ const fetchMVs = async (signal: AbortSignal, generation: number) => {
       type: 1004,
       limit: state.mvPageSize,
       offset: (state.mvPage - 1) * state.mvPageSize,
-    }, signal)
+    }, AbortSignal.any([signal, AbortSignal.timeout(3000)]))
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(res, 'mvs')
     const { mvs, total } = transformSearchMVs(res as Record<string, unknown>)
@@ -418,7 +429,7 @@ const fetchMVs = async (signal: AbortSignal, generation: number) => {
   }
 }
 
-const searchAll = async (nocache = false) => {
+const searchActiveTab = async (nocache = false, force = true) => {
   if (!state.q.trim()) {
     invalidateSearchRequest()
     return
@@ -427,30 +438,34 @@ const searchAll = async (nocache = false) => {
   const controller = new AbortController()
   searchAbort = controller
   const generation = ++searchGeneration
-  searchErrors.song = ''
-  searchErrors.playlist = ''
-  searchErrors.mv = ''
+  const tab = state.tab
+  const page = activePage()
+  if (!force && loadedSearchPages[tab] === page) {
+    state.loading = false
+    return
+  }
+  delete loadedSearchPages[tab]
+  searchErrors[tab] = ''
   state.hasSearched = true
   state.loading = true
   try {
-    await Promise.all([
-      fetchSongs(controller.signal, generation, nocache),
-      fetchPlaylists(controller.signal, generation),
-      fetchMVs(controller.signal, generation),
-    ])
+    if (tab === 'song') await fetchSongs(controller.signal, generation, nocache)
+    else if (tab === 'playlist') await fetchPlaylists(controller.signal, generation)
+    else await fetchMVs(controller.signal, generation)
+    if (generation === searchGeneration) loadedSearchPages[tab] = page
   } finally {
     if (generation === searchGeneration) state.loading = false
   }
 }
 
 onMounted(async () => {
-  await fetchDefault()
+  void fetchDefault()
   const initial = String(route.query.q || '').trim()
   if (initial) {
     state.q = initial
     state.hasSearched = true
     globalStore.addSearchHistory(initial)
-    await searchAll()
+    await searchActiveTab()
   } else {
     fetchHot()
   }
@@ -472,7 +487,7 @@ watch(
       if (matched.length > 0) {
         selectedTags.value = matched
       }
-      await searchAll()
+      await searchActiveTab()
     } else {
       if (selectedTags.value.length > 0) {
         state.q = selectedTagQuery.value
@@ -488,19 +503,19 @@ watch(
 watch(
   () => state.songPage,
   () => {
-    if (state.hasSearched && !suppressPagingFetch) searchAll()
+    if (state.hasSearched && state.tab === 'song' && !suppressPagingFetch) void searchActiveTab()
   }
 )
 watch(
   () => state.playlistPage,
   () => {
-    if (state.hasSearched && !suppressPagingFetch) searchAll()
+    if (state.hasSearched && state.tab === 'playlist' && !suppressPagingFetch) void searchActiveTab()
   }
 )
 watch(
   () => state.mvPage,
   () => {
-    if (state.hasSearched && !suppressPagingFetch) searchAll()
+    if (state.hasSearched && state.tab === 'mv' && !suppressPagingFetch) void searchActiveTab()
   }
 )
 
@@ -634,9 +649,10 @@ watch(
   () => state.tab,
   val => {
     const index = tabs.value.findIndex(t => t.key === val)
-    if (index >= 0 && swiperInstance.value) {
+    if (index >= 0 && swiperInstance.value && !swiperInstance.value.destroyed) {
       swiperInstance.value.slideTo(index)
     }
+    if (state.hasSearched) void searchActiveTab(false, false)
   }
 )
 </script>
@@ -910,7 +926,7 @@ watch(
               </Button>
             </div>
 
-            <MobileSearchError v-if="searchErrors.song" :kind="searchErrors.song" @retry="searchAll(true)" />
+            <MobileSearchError v-if="tab === 'song' && searchErrors.song" :kind="searchErrors.song" @retry="searchActiveTab(true)" />
             <div
               v-else-if="hasSearched && songs.length === 0"
               class="empty-state flex flex-col items-center py-16"
@@ -947,7 +963,7 @@ watch(
               </p>
             </div>
 
-            <MobileSearchError v-if="searchErrors.playlist" :kind="searchErrors.playlist" @retry="searchAll()" />
+            <MobileSearchError v-if="tab === 'playlist' && searchErrors.playlist" :kind="searchErrors.playlist" @retry="searchActiveTab()" />
             <div
               v-else-if="hasSearched && playlists.length === 0"
               class="empty-state flex flex-col items-center py-16"
@@ -1014,7 +1030,7 @@ watch(
               </p>
             </div>
 
-            <MobileSearchError v-if="searchErrors.mv" :kind="searchErrors.mv" @retry="searchAll()" />
+            <MobileSearchError v-if="tab === 'mv' && searchErrors.mv" :kind="searchErrors.mv" @retry="searchActiveTab()" />
             <div
               v-else-if="hasSearched && mvs.length === 0"
               class="empty-state flex flex-col items-center py-16"

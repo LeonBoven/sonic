@@ -53,6 +53,47 @@ afterEach(() => {
 });
 
 describe('release follow-up scoped stream cache retry', () => {
+  it.each([
+    ['public', {}, { 'Access-Control-Allow-Origin': '*' }, true],
+    ['signed', { url: 'https://m701.music.126.net/track.mp3?token=secret' }, { 'Access-Control-Allow-Origin': '*' }, false],
+    ['private', {}, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private' }, false],
+    ['missing-cors', {}, {}, false],
+  ] as const)('advertises only verified public browser media (%s)', async (_name, extra, cors, direct) => {
+    engineMock.mockResolvedValue(engineSuccess(info('track', {
+      resolvedSource: 'netease', resolvedId: '1001', completenessEvidence: 'provider', ...extra,
+    })))
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, {
+      headers: { 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes', ...cors },
+    }))
+    const result = await stream({ request: request('&mode=playback', { method: 'HEAD' }), env })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('X-Sonic-Playback-Url')).toBe(direct ? 'https://m701.music.126.net/track.mp3' : null)
+    if (direct) expect(result.headers.get('Cache-Control')).toBe('private, no-store')
+  })
+
+  it.each([[503, 'STREAM_UNAVAILABLE_DEGRADED'], [429, 'UPSTREAM_RATE_LIMITED']])(
+    'classifies a temporary native resolver HTTP %i failure', async (status, code) => {
+      vi.mocked(fetch).mockImplementation(async () => new Response(null, { status }))
+      const response = await stream({ request: request(), env: { ...env, SONIC_ENABLE_LOCAL_ENGINE: '0' } })
+      expect(response.status).toBe(status)
+      expect((await response.json()).error.code).toBe(code)
+      expect(response.headers.get('Cache-Control')).toBe('no-store')
+    },
+  )
+
+  it('prefers the Engine for proxied playback and preserves its throttle without another CDN request', async () => {
+    engineMock.mockResolvedValue(engineSuccess(info('track', {
+      resolvedSource: 'netease', resolvedId: '1001', completenessEvidence: 'provider',
+    })))
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => new Response(null, { status: 429, headers: { 'Retry-After': '12' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const response = await stream({ request: request('&mode=playback'), env })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('https://engine.invalid/api/music/stream')
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('12')
+  })
+
   it('keeps unverified URLs playable but requires trusted completeness evidence for a full download', async () => {
     const unknown = await stream({ request: request('&nocache=1'), env })
     expect(unknown.status).toBe(200)

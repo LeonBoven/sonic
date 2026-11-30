@@ -171,7 +171,7 @@ test.describe('异常与降级', () => {
     await page.goto('/#/search?q=errors')
     await page.getByTestId('song-row-9306').click()
 
-    // 9306 返回 200 响应头后不再发送音频数据；前端启动看门狗须在 15s 内收敛错误态。
+    // 9306 返回 200 响应头后不再发送音频数据；前端启动看门狗须在有限时间内收敛错误态。
     const alert = page.getByRole('alert').last()
     await expect(alert).toBeVisible({ timeout: 25_000 })
     await expect(alert).toContainText(/network|timeout|网络/i)

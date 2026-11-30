@@ -311,7 +311,7 @@ let probingSongKey = ''
 let pendingQualitySelection: symbol | undefined
 const pendingQualityLevel = ref<string | null>(null)
 
-// 触发音质探测（仅在打开浮层或当前档位非标准需判断降级时触发）
+// 音质探测按需执行，避免播放一首歌时同时请求所有档位。
 const triggerProbeIfNeeded = async () => {
   const song = currentSong.value
   if (!song || !song.id || song.isLocal) {
@@ -330,11 +330,7 @@ const triggerProbeIfNeeded = async () => {
     return
   }
 
-  // 只在用户打开音质浮层，或需要判断降级（当前请求档位不是标准）时才探测
-  const needsProbe = showQualityMenu.value || currentQualityLevel.value !== 'standard'
-  if (!needsProbe) {
-    return
-  }
+  if (!showQualityMenu.value) return
 
   probingSongKey = targetKey
   try {

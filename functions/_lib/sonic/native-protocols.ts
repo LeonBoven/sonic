@@ -1333,7 +1333,15 @@ async function resolvePlayableStreamWithinBudget(
       }
     } catch (err: any) {
       signal?.throwIfAborted();
-      attempts.push({ provider: pLabel, via: viaLabel(env), ok: false, ms: Date.now() - pStart, error: redactSensitiveString(err?.message || 'Native stream error') });
+      const message = String(err?.message || 'Native stream error');
+      const status = Number(message.match(/\bHTTP (\d{3})\b/i)?.[1]);
+      attempts.push({
+        provider: pLabel, via: viaLabel(env), ok: false, ms: Date.now() - pStart,
+        error: redactSensitiveString(message),
+        errorCode: err?.name === 'TimeoutError' ? 'UPSTREAM_TIMEOUT'
+          : status === 429 ? 'UPSTREAM_RATE_LIMITED'
+          : status >= 500 || err instanceof TypeError ? 'UPSTREAM_UNAVAILABLE' : undefined,
+      });
     }
   }
 

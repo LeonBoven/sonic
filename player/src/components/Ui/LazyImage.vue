@@ -1,7 +1,4 @@
-<script setup lang="ts">
-import { nextTick, onMounted, onUnmounted } from 'vue'
-import { formatCoverUrl, getProxyCoverUrl, DEFAULT_COVER_DATA_URI } from '@/utils/imageUrl'
-
+<script lang="ts">
 // 模块级共享 IntersectionObserver，避免 100+ 封面组件各自创建监听器
 const observerCallbacks = new WeakMap<Element, () => void>()
 let sharedObserver: IntersectionObserver | null = null
@@ -27,6 +24,12 @@ const getSharedObserver = (): IntersectionObserver | null => {
   }
   return sharedObserver
 }
+
+</script>
+
+<script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
+import { formatCoverUrl } from '@/utils/imageUrl'
 
 interface Props {
   src?: string
@@ -77,36 +80,33 @@ const imgRef = ref<HTMLImageElement | null>(null)
 const isIntersected = ref(false)
 const activeSrc = ref<string>('')
 const isLoading = ref(false)
-const hasError = ref(false)
-const attemptStage = ref<'primary' | 'proxy' | 'fallback' | 'failed'>('primary')
+let coverDeadline: ReturnType<typeof setTimeout> | undefined
+let fallback = ''
 
-const resolveInitialSrc = () => {
-  const primary = formatCoverUrl(props.src)
-  if (primary) {
-    attemptStage.value = 'primary'
-    activeSrc.value = primary
-    hasError.value = false
-    isLoading.value = !primary.startsWith('data:')
-    return
-  }
-  const fallback = formatCoverUrl(props.fallbackSrc)
-  if (fallback) {
-    attemptStage.value = 'fallback'
-    activeSrc.value = fallback
-    hasError.value = false
-    isLoading.value = !fallback.startsWith('data:')
-    return
-  }
-  activeSrc.value = ''
-  hasError.value = true
+const settleCover = () => {
+  clearTimeout(coverDeadline)
   isLoading.value = false
 }
 
+const loadCover = () => {
+  settleCover()
+  const primary = formatCoverUrl(props.src)
+  fallback = formatCoverUrl(props.fallbackSrc)
+  activeSrc.value = primary || fallback
+  if (fallback === activeSrc.value) fallback = ''
+  if (!activeSrc.value || activeSrc.value.startsWith('data:') ||
+      (imgRef.value?.getAttribute('src') === activeSrc.value && imgRef.value.naturalWidth > 0)) return
+  isLoading.value = true
+  coverDeadline = setTimeout(() => {
+    activeSrc.value = ''
+    settleCover()
+  }, 2500)
+}
+
 const triggerVisible = () => {
-  if (!isIntersected.value) {
-    isIntersected.value = true
-    resolveInitialSrc()
-  }
+  if (isIntersected.value) return
+  isIntersected.value = true
+  loadCover()
 }
 
 onMounted(() => {
@@ -122,6 +122,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearTimeout(coverDeadline)
   const target = el.value
   if (target) {
     observerCallbacks.delete(target)
@@ -129,83 +130,31 @@ onUnmounted(() => {
   }
 })
 
-// Watch for prop changes to update activeSrc immediately
-watch(
-  () => [props.src, props.fallbackSrc],
-  () => {
-    if (isIntersected.value) {
-      resolveInitialSrc()
-    }
-  }
-)
-
-watch(activeSrc, async () => {
-  await nextTick()
-  if (imgRef.value?.complete && imgRef.value.naturalWidth > 0) {
-    isLoading.value = false
-    hasError.value = false
-  }
+watch(() => [props.src, props.fallbackSrc], () => {
+  if (isIntersected.value) loadCover()
 })
 
-const handleLoad = () => {
-  isLoading.value = false
-  hasError.value = false
+const handleLoad = (event: Event) => {
+  if (event.currentTarget === imgRef.value) settleCover()
 }
 
-const handleError = () => {
-  isLoading.value = false
-
-  // Step 1: If primary external image failed, try proxying through Cloudflare Gateway
-  if (attemptStage.value === 'primary') {
-    const rawPrimary = props.src ? formatCoverUrl(props.src) : ''
-    if (rawPrimary && rawPrimary.startsWith('http') && !rawPrimary.includes('/api/music/cover')) {
-      attemptStage.value = 'proxy'
-      activeSrc.value = getProxyCoverUrl(rawPrimary)
-      isLoading.value = true
-      return
-    }
-    // No proxy candidate, try fallback
-    const fallback = formatCoverUrl(props.fallbackSrc)
-    if (fallback && fallback !== activeSrc.value) {
-      attemptStage.value = 'fallback'
-      activeSrc.value = fallback
-      isLoading.value = true
-      return
-    }
-  }
-
-  // Step 2: If proxy failed, try fallback
-  if (attemptStage.value === 'proxy') {
-    const fallback = formatCoverUrl(props.fallbackSrc)
-    if (fallback && fallback !== activeSrc.value) {
-      attemptStage.value = 'fallback'
-      activeSrc.value = fallback
-      isLoading.value = true
-      return
-    }
-  }
-
-  // Step 3: Default inline SVG placeholder
-  if (attemptStage.value !== 'failed' && activeSrc.value !== DEFAULT_COVER_DATA_URI) {
-    attemptStage.value = 'failed'
-    activeSrc.value = DEFAULT_COVER_DATA_URI
-    hasError.value = false
-    return
-  }
-
-  hasError.value = true
+const handleError = (event: Event) => {
+  if (event.currentTarget !== imgRef.value) return
+  activeSrc.value = fallback
+  fallback = ''
+  if (!activeSrc.value || activeSrc.value.startsWith('data:')) settleCover()
 }
 </script>
 
 <template>
   <div ref="el" :class="['relative h-full w-full select-none overflow-hidden', wrapperClass]">
     <img
-      v-if="activeSrc && !hasError"
+      v-if="activeSrc"
+      :key="activeSrc"
       ref="imgRef"
       :src="activeSrc"
       :alt="alt"
       :class="[imgClass, 'transition-opacity duration-150', isLoading && !activeSrc.startsWith('data:') ? 'opacity-0' : 'opacity-100']"
-      loading="lazy"
       decoding="async"
       referrerpolicy="no-referrer"
       @load="handleLoad"
@@ -213,8 +162,9 @@ const handleError = () => {
     />
     <!-- 优雅生成式艺术回退占位符 (歌名首字 + 专辑派生底色) -->
     <div
-      v-else
-      class="flex h-full w-full items-center justify-center bg-gradient-to-br select-none border border-white/10"
+      v-if="!activeSrc || isLoading"
+      aria-hidden="true"
+      class="absolute inset-0 flex h-full w-full items-center justify-center bg-gradient-to-br select-none border border-white/10"
       :class="gradientPalette"
     >
       <span v-if="initialChar" class="text-sm font-bold text-white/90 drop-shadow-sm font-sans select-none">
@@ -222,10 +172,5 @@ const handleError = () => {
       </span>
       <span v-else class="icon-[mdi--music-note] text-white/50 h-5 w-5"></span>
     </div>
-    <!-- 轻量静态骨架底衬（移除每图 animate-pulse 与旋转图标） -->
-    <div
-      v-if="isLoading && !activeSrc.startsWith('data:')"
-      class="pointer-events-none absolute inset-0 bg-[var(--glass-skeleton)]"
-    ></div>
   </div>
 </template>

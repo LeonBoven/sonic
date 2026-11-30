@@ -5,7 +5,7 @@
 import { inspectGatewayHeaders } from '@/utils/gatewayHealth'
 import { formatCoverUrl } from '@/utils/imageUrl'
 import { normalizeDurationMs, type SongData } from '@/utils/transformers'
-import { checkSearchPayload } from '@/utils/searchErrors'
+import { isSearchTrackAvailable, checkSearchPayload } from '@/utils/searchErrors'
 
 export interface RecommendExplanation {
   primaryReason: string
@@ -351,18 +351,19 @@ export async function fetchSmartSearch(
   const data = json?.data || {}
   const rawTracks = Array.isArray(data.tracks) ? data.tracks : []
   const rawFallback = Array.isArray(data.fallbackTracks) ? data.fallbackTracks : []
+  const tracks = rawTracks.filter(isSearchTrackAvailable)
   return {
     query: String(data.query || params.q),
     normalizedQuery: String(data.normalizedQuery || params.q),
     expandedTerms: Array.isArray(data.expandedTerms) ? data.expandedTerms : [],
     total: Number(data.total ?? rawTracks.length),
-    totalKnown: data.totalKnown !== false,
+    totalKnown: data.totalKnown !== false && tracks.length === rawTracks.length,
     rankedWindow: data.resultScope === 'ranked-window',
     personalizedApplied: Boolean(data.personalizedApplied),
-    tracks: rawTracks.map(mapSonicTrackToRecommendSong),
+    tracks: tracks.map(mapSonicTrackToRecommendSong),
     suggestions: (Array.isArray(data.suggestions) ? data.suggestions : []) as SmartSuggestionItem[],
     fallbackUsed: Boolean(data.fallbackUsed),
-    fallbackTracks: rawFallback.map(mapSonicTrackToRecommendSong),
+    fallbackTracks: rawFallback.filter(isSearchTrackAvailable).map(mapSonicTrackToRecommendSong),
     meta: json?.meta || {},
   }
 }

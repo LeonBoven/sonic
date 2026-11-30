@@ -12,7 +12,7 @@ import { useRecommendStore } from '@/stores/modules/recommend'
 import { transformSearchSongs, normalizeDurationMs, type SongData } from '@/utils/transformers'
 import { formatCoverUrl } from '@/utils/imageUrl'
 import { getTotalPages, normalizePaginationTotal, unknownSearchNavigationTotal } from '@/utils/pagination'
-import { checkSearchPayload, classifySearchError, hasSearchTimeout, type SearchErrorKind } from '@/utils/searchErrors'
+import { isSearchTrackAvailable, checkSearchPayload, classifySearchError, hasSearchTimeout, type SearchErrorKind } from '@/utils/searchErrors'
 
 interface Props {
   keywords: string
@@ -104,6 +104,7 @@ const fetchSongs = async (nocache = false) => {
   requestController?.abort()
   const controller = new AbortController()
   requestController = controller
+  const stageSignal = (timeout: number) => AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)])
   const term = props.keywords?.trim()
   state.errorKind = ''
   state.results = []
@@ -142,7 +143,7 @@ const fetchSongs = async (nocache = false) => {
             nocache,
           },
           recommendStore.buildRequestHeaders(true),
-          controller.signal
+          stageSignal(3000)
         )
         if (controller.signal.aborted || generation !== requestGeneration) return
         state.suggestions = smartRes.suggestions || []
@@ -173,7 +174,14 @@ const fetchSongs = async (nocache = false) => {
         }
       } catch (smartErr) {
         if (controller.signal.aborted || generation !== requestGeneration) return
-        noteError(classifySearchError(smartErr))
+        const failure = classifySearchError(smartErr)
+        if (failure === 'rateLimited') {
+          state.errorKind = failure
+          emit('loaded', 0)
+          emit('total', 0)
+          return
+        }
+        noteError(failure)
         console.warn('[Sonic Search] Smart search fallback to nexus:', smartErr)
       }
     }
@@ -181,8 +189,8 @@ const fetchSongs = async (nocache = false) => {
     // 1. 备用调用 Sonic 统一多源 SHA 聚合与音质分级搜索网关
     try {
       const response = await fetch(
-        `/api/sonic/search/nexus?q=${encodeURIComponent(term)}&page=${page}&count=${count}${nocache ? '&nocache=1' : ''}`,
-        { signal: controller.signal, cache: nocache ? 'no-store' : undefined },
+        `/api/sonic/search/nexus?interactive=1&q=${encodeURIComponent(term)}&page=${page}&count=${count}${nocache ? '&nocache=1' : ''}`,
+        { signal: stageSignal(3500), cache: nocache ? 'no-store' : undefined },
       )
       if (!response.ok) {
         throw Object.assign(new Error(`Sonic HTTP ${response.status}`), { status: response.status })
@@ -190,7 +198,8 @@ const fetchSongs = async (nocache = false) => {
       const sonicRes = await response.json()
       if (controller.signal.aborted || generation !== requestGeneration) return
       checkSearchPayload(sonicRes)
-      const tracks = Array.isArray(sonicRes?.data?.tracks) ? sonicRes.data.tracks : []
+      const rawTracks = Array.isArray(sonicRes?.data?.tracks) ? sonicRes.data.tracks : []
+      const tracks = rawTracks.filter(isSearchTrackAvailable)
       if (tracks.length > 0) {
         state.results = tracks.map((t: any) => ({
           id: t.platformId || t.id,
@@ -225,7 +234,7 @@ const fetchSongs = async (nocache = false) => {
         state.fallbackTracks = []
         state.fallbackUsed = false
         emit('loaded', state.results.length)
-        const known = sonicRes?.data?.totalKnown !== false
+        const known = sonicRes?.data?.totalKnown !== false && tracks.length === rawTracks.length
         emit('total', known ? sonicRes?.data?.total || state.results.length :
           unknownSearchNavigationTotal(page, count, tracks.length, sonicRes.data.hasMore), known)
         return
@@ -247,7 +256,14 @@ const fetchSongs = async (nocache = false) => {
       }
     } catch (err) {
       if (controller.signal.aborted || generation !== requestGeneration) return
-      noteError(classifySearchError(err))
+      const failure = classifySearchError(err)
+      if (failure === 'rateLimited') {
+        state.errorKind = failure
+        emit('loaded', 0)
+        emit('total', 0)
+        return
+      }
+      noteError(failure)
       console.warn('[Sonic Search] Nexus gateway warning:', err)
     }
 
@@ -259,7 +275,7 @@ const fetchSongs = async (nocache = false) => {
         limit: props.limit ?? 40,
         offset: props.offset ?? 0,
         ...(nocache ? { nocache: 1 } : {}),
-      }, controller.signal)
+      }, stageSignal(3000))
       if (controller.signal.aborted || generation !== requestGeneration) return
       checkSearchPayload(res, 'songs')
       const { songs, total } = transformSearchSongs(res as Record<string, unknown>)

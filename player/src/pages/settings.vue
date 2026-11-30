@@ -34,7 +34,7 @@ const ShadowBlingSettingsPanel = defineAsyncComponent(
   () => import('@/components/Background/ShadowBlingSettingsPanel.vue')
 )
 const settings = useSettingsStore()
-const { backgroundType, footerLyrics, audioQuality, audioVisualizer } = storeToRefs(settings)
+const { backgroundType, footerLyrics, audioQuality, audioVisualizer, preferDirectPlayback } = storeToRefs(settings)
 const globalStore = useGlobalStore()
 const authStore = useAuthStore()
 const toastStore = useToastStore()
@@ -295,6 +295,7 @@ onMounted(() => {
             </div>
           </div>
           <GlassSelect v-model="audioQuality" :options="qualityOptions" />
+          <GlassCheckbox v-model="preferDirectPlayback" :label="t('components.settings.preferDirectPlayback')" />
         </div>
 
         <div class="glass-card space-y-5 rounded-2xl p-5">

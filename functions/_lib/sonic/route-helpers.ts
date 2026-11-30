@@ -4,7 +4,7 @@
 import type { SonicQueryParams, SonicMeta, SonicErrorResponse } from './types';
 import { jsonResponse, handleOptions } from '../http';
 import { getSonicConfig } from './config';
-import { getSonicCachedJson, putSonicCachedJson } from './cache';
+import { getSonicCachedJson, putSonicCachedJson, withSonicJsonSingleFlight } from './cache';
 import { checkEngineAccess, evaluateGatewayRateLimit, buildRateLimitErrorResponse, isSameOriginRequest } from './security';
 import { computeContentPolicyEpoch, isSourceEnabledByPolicy, normalizeLyricsSourceId, normalizeSourceId } from './licensing';
 import { recordLicensingBlockMetric, redactSensitiveString } from './observability';
@@ -500,6 +500,7 @@ export async function handleNexusSearchRequest(
 
   const url = new URL(request.url);
   const { query, page, count, nocache } = parseSearchParams(url);
+  const interactive = url.searchParams.get('interactive') === '1';
 
   if (!query) {
     return sonicError('MISSING_QUERY', 'Missing search keyword (Parameter q or keyword is required)', 400, {
@@ -526,9 +527,14 @@ export async function handleNexusSearchRequest(
   const startTime = Date.now();
   try {
     const { searchNexus } = await import('./nexus-search');
-    const result = await searchNexus(query, { page, count, request }, env);
+    const result = await withSonicJsonSingleFlight(
+      `search-nexus-v5:${cacheIdentifier}:refresh=${nocache}:interactive=${interactive}`,
+      signal => searchNexus(query, { page, count, request: new Request(request, { signal }), nocache, interactive }, env),
+      request.signal,
+    );
     const latencyMs = Date.now() - startTime;
-    const noStore = result.noStore || hasSearchTimeout(result.attempts);
+    const noStore = result.noStore || hasSearchTimeout(result.attempts) ||
+      result.attempts.some(attempt => attempt.errorCode === 'UPSTREAM_RATE_LIMITED');
 
     // If local engine was down AND CF fallback yielded 0 tracks, check stale cache before returning empty
     if (result.degraded && result.data.tracks.length === 0 && !nocache) {
@@ -554,6 +560,11 @@ export async function handleNexusSearchRequest(
     }
 
     if (result.allProvidersFailed && result.data.tracks.length === 0) {
+      if (result.attempts.some(attempt => attempt.errorCode === 'UPSTREAM_RATE_LIMITED')) {
+        return sonicError('UPSTREAM_RATE_LIMITED', 'Search providers are rate limited', 429, {
+          provider: 'nexus', latencyMs, degraded: true, attempts: result.attempts,
+        });
+      }
       const timedOut = hasSearchTimeout(result.attempts);
       return sonicError(timedOut ? 'UPSTREAM_TIMEOUT' : 'SEARCH_UPSTREAM_UNAVAILABLE', timedOut ? 'Search providers timed out' : 'All configured search providers failed', timedOut ? 504 : 502, {
         provider: 'nexus',
