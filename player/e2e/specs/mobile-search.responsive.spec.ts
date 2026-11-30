@@ -207,3 +207,25 @@ for (const action of ['select a song', 'pause'] as const) {
     }
   })
 }
+
+test('mobile search queries only the visible tab and reuses its loaded page', async ({ page }) => {
+  const categories: string[] = []
+  await page.route('**/api/cloudsearch?**', async route => {
+    categories.push(new URL(route.request().url()).searchParams.get('type') || '')
+    await route.continue()
+  })
+  await page.route('**/api/sonic/search/nexus?**', route => route.fulfill({
+    json: { data: { tracks: [{ platformId: '9001', title: 'Visible song', artist: 'Sonic', duration: 20 }], total: 1 } },
+  }))
+  await page.goto('/#/search?q=sonic')
+  await expect(page.getByTestId('search-song-results')).toBeVisible()
+  expect(categories).toEqual([])
+
+  const playlists = page.waitForResponse(response => new URL(response.url()).searchParams.get('type') === '1000')
+  await page.getByRole('button', { name: 'Playlists', exact: true }).click()
+  await playlists
+  await expect(page.getByRole('button', { name: 'Songs', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Songs', exact: true }).click()
+  await expect(page.getByTestId('search-song-results')).toBeVisible()
+  expect(categories).toEqual(['1000'])
+})

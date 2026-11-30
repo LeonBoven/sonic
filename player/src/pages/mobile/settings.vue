@@ -15,13 +15,14 @@ import {
 import I18n from '@/languages'
 import Button from '@/components/Ui/Button.vue'
 import GlassSelect from '@/components/Ui/GlassSelect.vue'
+import GlassCheckbox from '@/components/Ui/GlassCheckbox.vue'
 import PrivacyDataSection from '@/components/Settings/PrivacyDataSection.vue'
 import AccessStatusCard from '@/components/Access/AccessStatusCard.vue'
 import AccountSyncCard from '@/components/Account/AccountSyncCard.vue'
 import { BRAND_FULL } from '@/config/brand'
 
 const settings = useSettingsStore()
-const { footerLyrics, backgroundType, audioQuality, audioVisualizer } = storeToRefs(settings)
+const { footerLyrics, backgroundType, audioQuality, audioVisualizer, preferDirectPlayback } = storeToRefs(settings)
 const globalStore = useGlobalStore()
 const toastStore = useToastStore()
 const { theme, lang } = storeToRefs(globalStore)
@@ -234,6 +235,7 @@ onMounted(() => {
           <span class="option-label text-xs font-medium">{{ opt.label }}</span>
         </Button>
       </div>
+      <GlassCheckbox class="mt-3" v-model="preferDirectPlayback" :label="t('components.settings.preferDirectPlayback')" />
     </section>
 
     <section class="settings-card mb-4">

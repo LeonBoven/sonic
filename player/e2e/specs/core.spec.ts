@@ -141,3 +141,60 @@ test.describe('核心播放路径', () => {
     await expect(lyrics).toContainText(/no lyrics/i)
   })
 })
+
+test('public playback uses one gateway HEAD and resumes directly from the CDN', async ({ page, baseURL }) => {
+  const cdn = 'https://cdn.sonic.test/preview.wav'
+  const gatewayCalls: string[] = []
+  await page.route('**/api/music/stream?**', async route => {
+    gatewayCalls.push(route.request().method())
+    expect(new URL(route.request().url()).searchParams.get('mode')).toBe('playback')
+    await route.fulfill({ status: 200, headers: { 'X-Sonic-Playback-Url': cdn } })
+  })
+  await page.route(cdn, async route => {
+    const media = await route.fetch({ url: new URL('/api/music/stream?id=9001', baseURL).href })
+    await route.fulfill({ response: media, headers: { ...media.headers(), 'Access-Control-Allow-Origin': '*' } })
+  })
+
+  await page.goto('/#/search?q=sonic')
+  await page.getByTestId('song-row-9001').click()
+  await expectPlaying(page)
+  await expect.poll(async () => (await getAudio(page))?.src).toBe(cdn)
+  await page.getByTestId('player-toggle').click()
+  await expectPaused(page)
+  await page.getByTestId('player-toggle').click()
+  await expectPlaying(page)
+  expect(gatewayCalls).toEqual(['HEAD'])
+})
+
+test('home shows ready sections while another source is slow, with local artwork fallback', async ({ page }) => {
+  const pending = Promise.withResolvers<void>()
+  const respond = Promise.withResolvers<void>()
+  const cover = 'https://covers.sonic.test/unavailable.webp'
+  let proxyRequests = 0
+  await page.route('**/api/top/song?**', async route => {
+    pending.resolve()
+    await respond.promise
+    await route.fulfill({ status: 503, json: { error: { code: 'CHART_UPSTREAM_UNAVAILABLE' } } })
+  })
+  await page.route('**/api/top/artists?**', route => route.fulfill({
+    json: { code: 200, artists: [{ id: 42, name: 'Ready artist', picUrl: cover }] },
+  }))
+  const coverRequested = page.waitForRequest(cover)
+  await page.route(cover, route => route.abort('failed'))
+  await page.route('**/api/music/cover?**', route => {
+    if (new URL(route.request().url()).searchParams.get('url') === cover) proxyRequests += 1
+    return route.continue()
+  })
+  try {
+    await page.goto('/')
+    await pending.promise
+    await expect(page.getByText('Ready artist', { exact: true })).toBeVisible()
+    await coverRequested
+    await expect(page.locator(`img[src="${cover}"]`)).toHaveCount(0)
+  } finally {
+    respond.resolve()
+  }
+  await expect(page.getByText('Some home content is temporarily unavailable.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  expect(proxyRequests).toBe(0)
+})

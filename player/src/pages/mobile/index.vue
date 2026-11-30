@@ -2,6 +2,7 @@
 import { banner, personalized, personalizedNewsong, personalizedMv, topArtists, mvAll } from '@/api'
 import { BRAND_PRODUCT } from '@/config/brand'
 import { useI18n } from 'vue-i18n'
+import { useHomeSections } from '@/composables/useHomeSections'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { Swiper, SwiperSlide } from 'swiper/vue'
 import { Autoplay, Pagination, EffectCards } from 'swiper/modules'
@@ -46,7 +47,6 @@ interface HomeState {
   newSongs: SongData[]
   mvs: MVData[]
   artists: ArtistData[]
-  isLoading: boolean
 }
 
 const state = reactive<HomeState>({
@@ -55,63 +55,33 @@ const state = reactive<HomeState>({
   newSongs: [],
   mvs: [],
   artists: [],
-  isLoading: true,
 })
 
-const { banners, playlists, newSongs, mvs, artists, isLoading } = toRefs(state)
+const { banners, playlists, newSongs, mvs, artists } = toRefs(state)
 
-const loadHomeData = async () => {
-  state.isLoading = true
-  try {
-    const [bRes, pRes, sRes, mRes, aRes] = await Promise.allSettled([
-      banner({ type: 2 }),
-      personalized({ limit: 6 }),
-      personalizedNewsong({ limit: 6 }),
-      personalizedMv({ limit: 4 }),
-      topArtists({ limit: 10 }),
-    ])
+const { isLoading, loadFailed, loadSections } = useHomeSections()
+const hasHomeContent = computed(() =>
+  Boolean(banners.value.length || playlists.value.length || newSongs.value.length || mvs.value.length || artists.value.length)
+)
 
-    if (bRes.status === 'fulfilled' && bRes.value) {
-      state.banners = transformBanners(bRes.value as Record<string, unknown>, 5)
-    }
-    if (pRes.status === 'fulfilled' && pRes.value) {
-      state.playlists = transformPlaylists(pRes.value as Record<string, unknown>, 6, t('home.playlistFallback'))
-    }
-    if (sRes.status === 'fulfilled' && sRes.value) {
-      state.newSongs = transformSongs(sRes.value as Record<string, unknown>, 6)
-    }
-    if (mRes.status === 'fulfilled' && mRes.value) {
-      let mvs = transformMVs(mRes.value as Record<string, unknown>, 4)
-      if (mvs.length < 4) {
-        try {
-          const fallbackRes: any = await mvAll({ limit: 4, order: '最新' })
-          const fallbackMvs = transformMVList(fallbackRes, 4)
-          const existingIds = new Set(mvs.map(m => m.id))
-          for (const item of fallbackMvs) {
-            if (!existingIds.has(item.id)) {
-              mvs.push(item)
-              existingIds.add(item.id)
-            }
-            if (mvs.length >= 4) break
-          }
-        } catch {}
-      }
-      state.mvs = mvs.slice(0, 4)
-    } else {
-      try {
-        const fallbackRes: any = await mvAll({ limit: 4, order: '最新' })
-        state.mvs = transformMVList(fallbackRes, 4)
-      } catch {}
-    }
-    if (aRes.status === 'fulfilled' && aRes.value) {
-      state.artists = transformArtists(aRes.value as Record<string, unknown>, 10)
-    }
-  } catch (err) {
-    console.error('Mobile home data loading error:', err)
-  } finally {
-    state.isLoading = false
-  }
-}
+const loadHomeData = () => loadSections(signal => [
+  banner({ type: 2 }, signal).then(data => {
+    state.banners = transformBanners(data as Record<string, unknown>, 5)
+  }),
+  personalized({ limit: 6 }, signal).then(data => {
+    state.playlists = transformPlaylists(data as Record<string, unknown>, 6, t('home.playlistFallback'))
+  }),
+  personalizedNewsong({ limit: 6 }, signal).then(data => {
+    state.newSongs = transformSongs(data as Record<string, unknown>, 6)
+  }),
+  personalizedMv({ limit: 4 }, signal).then(async data => {
+    const mvs = transformMVs(data as Record<string, unknown>, 4)
+    state.mvs = mvs.length ? mvs : transformMVList(await mvAll({ limit: 4, order: '最新' }, signal) as Record<string, unknown>, 4)
+  }),
+  topArtists({ limit: 10 }, signal).then(data => {
+    state.artists = transformArtists(data as Record<string, unknown>, 10)
+  }),
+])
 
 onMounted(loadHomeData)
 
@@ -307,10 +277,14 @@ const handleBannerClick = (item: BannerData) => {
 <template>
   <div class="flex-1 overflow-hidden">
     <div class="h-full overflow-auto pb-4" tabindex="0">
-      <template v-if="isLoading">
+      <template v-if="isLoading && !hasHomeContent">
         <MobileHomeSkeleton />
       </template>
       <template v-else>
+        <div v-if="loadFailed" class="mx-4 mb-4 flex items-center gap-3 text-sm" role="status">
+          <span>{{ t('home.sectionsUnavailable') }}</span>
+          <button type="button" class="min-h-11 px-2 font-medium underline" :disabled="isLoading" @click="loadHomeData">{{ t('common.retry') }}</button>
+        </div>
         <section
           v-if="banners.length"
           class="relative mb-6 px-4 pt-2"
@@ -501,7 +475,7 @@ const handleBannerClick = (item: BannerData) => {
                   imgClass="h-full w-full object-cover"
                 />
               </div>
-              <span class="artist-name w-16 truncate text-center text-[11px]">{{
+              <span class="artist-name w-16 break-words whitespace-normal text-center text-[11px]">{{
                 artist.name
               }}</span>
             </router-link>

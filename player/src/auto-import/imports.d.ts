@@ -113,6 +113,7 @@ declare global {
   const isReactive: typeof import('vue').isReactive
   const isReadonly: typeof import('vue').isReadonly
   const isRef: typeof import('vue').isRef
+  const isSearchTrackAvailable: typeof import('../utils/searchErrors').isSearchTrackAvailable
   const isShallow: typeof import('vue').isShallow
   const isSupportedAudioFormat: typeof import('../utils/audioUtils').isSupportedAudioFormat
   const localMusicDB: typeof import('../utils/indexedDB').localMusicDB

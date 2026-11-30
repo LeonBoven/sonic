@@ -108,7 +108,7 @@ const advancePlaybackGeneration = () => {
 }
 /** 起播看门狗：上游返回响应头后挂起不发送音频时，媒体元素不会触发 error，需主动收敛错误态 */
 let startupWatchdog: ReturnType<typeof setTimeout> | null = null
-const STARTUP_WATCHDOG_MS = 15000
+const STARTUP_WATCHDOG_MS = 8000
 let activeMediaSourceUrl = ''
 
 const isUnitTestRuntime = (): boolean =>
@@ -669,7 +669,7 @@ export const useAudioStore = defineStore('audio', {
             diagnosticResponse = diagRes
             if (failedGeneration !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== failedSongKey) return
             inspectGatewayHeaders(diagRes.headers)
-            if (diagRes.status === 503) {
+            if (diagRes.status >= 500) {
               const message = i18n.global.t('player.playbackError.degraded')
               this.audio.error = message
               markStreamFailure('stream-degraded-fail', message)
@@ -677,7 +677,7 @@ export const useAudioStore = defineStore('audio', {
               this._reportPlaybackError(e, message)
               return
             } else if (diagRes.status === 404) {
-              this.audio.error = '当前曲目暂无可用音源或受版权限制'
+              this.audio.error = i18n.global.t('player.playbackError.source')
               markStreamFailure('track-fail', this.audio.error)
               lastMediaErrorReport = { songKey: failedSongKey, at: Date.now() }
               this._reportPlaybackError(e, this.audio.error)
@@ -771,7 +771,7 @@ export const useAudioStore = defineStore('audio', {
         !isSwitchingSong &&
         !!currentAudioSrc &&
         !!this.audio.currentSong.url &&
-        (currentAudioSrc === this.audio.currentSong.url || audio.src === resolvedTargetUrl)
+        (currentAudioSrc === this.audio.currentSong.url || audio.src === resolvedTargetUrl || Boolean(listeningFor(this.audio.currentSong, audio)))
 
       const isAtEnd =
         audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration - 0.1)
@@ -826,7 +826,7 @@ export const useAudioStore = defineStore('audio', {
               }
               audio.addEventListener('loadedmetadata', restoreProgress, { once: true })
             }
-            this._loadAudioSrc(this.audio.currentSong.url || '', true)
+            this._loadAudioSrc(currentAudioSrc, true)
             await audio.play()
             if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
             this.audio.error = null
@@ -854,6 +854,7 @@ export const useAudioStore = defineStore('audio', {
         }
       }
 
+      let usedDirectPlayback = false
       try {
         this.audio.error = null
         this.audio.isLoading = true
@@ -876,7 +877,8 @@ export const useAudioStore = defineStore('audio', {
           throw new Error('无法获取播放地址')
         }
 
-        await this._preflightGatewayStream(this.audio.currentSong.url, generation, targetSongKey)
+        const playbackUrl = await this._preflightGatewayStream(this.audio.currentSong, generation, targetSongKey)
+        usedDirectPlayback = Boolean(musicStreamUrl(currentSong.url) && !musicStreamUrl(playbackUrl))
         if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
 
         // 切歌时复位进度到开头，强制更新音频源，并重置预加载状态
@@ -886,8 +888,7 @@ export const useAudioStore = defineStore('audio', {
           this.audio.currentTime = 0
         }
         const replaying = !this.audio.currentSong.isLocal && !listeningSession && audio.played?.length > 0
-        this._loadAudioSrc(this.audio.currentSong.url || '', isSwitchingSong || isAtEnd || replaying)
-        this._probeStreamMetadata(this.audio.currentSong)
+        this._loadAudioSrc(playbackUrl, isSwitchingSong || isAtEnd || replaying)
         await this.audio.audio.play()
         if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
         resetSourceAttempts(this.audio.currentSong)
@@ -928,7 +929,10 @@ export const useAudioStore = defineStore('audio', {
           !isUnitTestRuntime() &&
           !/jsdom/i.test(navigator.userAgent || '')
         let status = Number(error?.status || 0)
-        if (!status && this.audio.currentSong?.url) status = await this._inspectGatewayStatus(this.audio.currentSong.url)
+        if (!status && !usedDirectPlayback && this.audio.currentSong?.url) {
+          status = await this._inspectGatewayStatus(this.audio.currentSong.url)
+          if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
+        }
         const waitingForStartup = browserMediaRuntime &&
           this.audio.audio && !this.audio.audio.error && this.audio.audio.readyState < 3 &&
           this.audio.audio.networkState !== 3 && !status &&
@@ -942,7 +946,7 @@ export const useAudioStore = defineStore('audio', {
         // 播放失败时优先尝试自动刷新地址并切换候选源重试，若重试成功则无缝起播不弹窗
         const id = this.audio.currentSong?.id ?? null
         const hasAlternativeSource = songSourceCandidates(this.audio.currentSong).length > 1
-        if (id && !this.audio.currentSong.isLocal && (!status || hasAlternativeSource)) {
+        if (id && !this.audio.currentSong.isLocal && status !== 429 && (hasAlternativeSource || (!status && !usedDirectPlayback))) {
           const songKey = songPlaybackKey(this.audio.currentSong)
           const currentAttempts = songSourceAttemptMap.get(songKey) || 0
           const maxAttempts = sourceRetryLimit(this.audio.currentSong)
@@ -961,8 +965,8 @@ export const useAudioStore = defineStore('audio', {
             : status === 403
               ? i18n.global.t('player.playbackError.copyright')
               : status === 404
-                ? '当前曲目暂无可用音源或受版权限制'
-                : status === 503
+                ? i18n.global.t('player.playbackError.source')
+                : status >= 500
                   ? i18n.global.t('player.playbackError.degraded')
                   : status === 0
                     ? i18n.global.t('player.playbackError.network')
@@ -987,12 +991,14 @@ export const useAudioStore = defineStore('audio', {
       const targetSongKey = songPlaybackKey(this.audio.currentSong)
       this.audio.isLoading = true
       this.audio.isPaused = false
+      let usedDirectPlayback = false
       try {
         await this._fetchAndApplyUrl(this.audio.currentSong, true, tryNextSource)
         if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey || !this.audio.currentSong.url) return
-        await this._preflightGatewayStream(this.audio.currentSong.url, generation, targetSongKey)
+        const playbackUrl = await this._preflightGatewayStream(this.audio.currentSong, generation, targetSongKey, tryNextSource)
+        usedDirectPlayback = Boolean(musicStreamUrl(this.audio.currentSong.url) && !musicStreamUrl(playbackUrl))
         if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
-        this._loadAudioSrc(this.audio.currentSong.url, true)
+        this._loadAudioSrc(playbackUrl, true)
         await this.audio.audio.play()
         if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
         resetSourceAttempts(this.audio.currentSong)
@@ -1006,9 +1012,12 @@ export const useAudioStore = defineStore('audio', {
         this.audio.isPlaying = false
         const song = this.audio.currentSong
         let status = Number((e as any)?.status || 0)
-        if (!status && song?.url) status = await this._inspectGatewayStatus(song.url)
+        if (!status && !usedDirectPlayback && song?.url) {
+          status = await this._inspectGatewayStatus(song.url)
+          if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== targetSongKey) return
+        }
         const hasAlternativeSource = songSourceCandidates(song).length > 1
-        if (song && (!status || hasAlternativeSource) && (songSourceAttemptMap.get(songPlaybackKey(song)) || 0) < sourceRetryLimit(song)) {
+        if (song && status !== 429 && (hasAlternativeSource || (!status && !usedDirectPlayback)) && (songSourceAttemptMap.get(songPlaybackKey(song)) || 0) < sourceRetryLimit(song)) {
           await this.refreshAndReplay(true)
           return
         }
@@ -1019,8 +1028,8 @@ export const useAudioStore = defineStore('audio', {
             : status === 403
               ? i18n.global.t('player.playbackError.copyright')
               : status === 404
-                ? '当前曲目暂无可用音源或受版权限制'
-                : status === 503
+                ? i18n.global.t('player.playbackError.source')
+                : status >= 500
                   ? i18n.global.t('player.playbackError.degraded')
                   : status === 0
                     ? i18n.global.t('player.playbackError.network')
@@ -1146,7 +1155,7 @@ export const useAudioStore = defineStore('audio', {
                 title: song.name,
                 artist: song.artist,
                 level: settingsStore.audioQuality,
-              })
+              }, AbortSignal.timeout(1500))
               const url = res?.data?.[0]?.url || res?.data?.data?.[0]?.url || res?.url || ''
               if (url && !musicStreamUrl(url)) return url
             } catch {}
@@ -1182,14 +1191,13 @@ export const useAudioStore = defineStore('audio', {
           songId: song.id, songKey, url, resolvedSource: pair.platform, resolvedId: pair.platformId, resolvedPlatformId: pair.platformId,
         } }))
       }
-      void this._probeStreamMetadata(song)
     },
 
     /**
      * 内部方法：异步探测并强绑定流响应头中的音源解析元数据
      * 读取网关返回的真实平台 (X-Sonic-Resolved-Source) 与真实 ID (X-Sonic-Resolved-Id)
      */
-    _probeStreamMetadata(song: Song) {
+    _probeStreamMetadata(song: Song, response?: Response) {
       if (!song?.url || !musicStreamUrl(song.url) || typeof fetch === 'undefined') return
       const targetUrl = song.url
       const generation = playbackGeneration
@@ -1199,7 +1207,7 @@ export const useAudioStore = defineStore('audio', {
       const controller = new AbortController()
       metadataControllers.add(controller)
       const timeout = setTimeout(() => controller.abort(), 8000)
-      const promise = fetch(targetUrl, { method: 'HEAD', signal: controller.signal })
+      const promise = (response ? Promise.resolve(response) : fetch(targetUrl, { method: 'HEAD', signal: controller.signal }))
         .then((res) => {
           if (!res.ok || controller.signal.aborted || generation !== playbackGeneration || song.url !== targetUrl) return
           const streamType = res.headers.get('x-sonic-stream-type')
@@ -1242,24 +1250,29 @@ export const useAudioStore = defineStore('audio', {
       return promise
     },
 
-    /** Validate the gateway response before handing a stream to the media element. */
-    async _preflightGatewayStream(url: string, generation: number, songKey: string): Promise<void> {
-      if (!musicStreamUrl(url) || typeof fetch === 'undefined' || typeof window === 'undefined' || isUnitTestRuntime() || /jsdom/i.test(navigator.userAgent || '')) return
+    /** Use one gateway request for both playback routing and stream metadata. */
+    async _preflightGatewayStream(song: Song, generation: number, songKey: string, preferDirect = true): Promise<string> {
+      const url = song.url || ''
+      const gateway = musicStreamUrl(url)
+      if (!gateway || typeof fetch === 'undefined' || typeof window === 'undefined' || isUnitTestRuntime() || /jsdom/i.test(navigator.userAgent || '')) return url
+
+      const useDirect = preferDirect && useSettingsStore().preferDirectPlayback
+      if (useDirect) gateway.searchParams.set('mode', 'playback')
+      const mediaUrl = gateway.pathname + gateway.search
+      const controller = new AbortController()
+      metadataControllers.add(controller)
       let response: Response
       try {
-        response = await fetch(url, {
+        response = await fetch(mediaUrl, {
           method: 'HEAD',
-          signal: AbortSignal.timeout(3000),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]),
         })
-      } catch (error: any) {
-        // A provider may accept the request and then stall before completing
-        // headers.  Let the media element take over so the startup watchdog
-        // can report the bounded playback failure.  A preflight timeout must
-        // never prevent the actual stream attempt.
-        if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return
-        return
+      } catch {
+        return mediaUrl
+      } finally {
+        metadataControllers.delete(controller)
       }
-      if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== songKey) return
+      if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== songKey) return url
       if (!response.ok) {
         const error = new Error(
           `Gateway stream HTTP ${response.status}${response.status === 429 ? ' rate limited' : ''}`,
@@ -1267,6 +1280,15 @@ export const useAudioStore = defineStore('audio', {
         ;(error as Error & { status?: number }).status = response.status
         throw error
       }
+      await this._probeStreamMetadata(song, response)
+      const direct = useDirect && response.headers.get('X-Sonic-Playback-Url')
+      if (direct) {
+        try {
+          const target = new URL(direct)
+          if (target.protocol === 'https:' && !target.username && !target.password) return target.href
+        } catch {}
+      }
+      return mediaUrl
     },
 
     async _inspectGatewayStatus(url: string): Promise<number> {
@@ -1331,6 +1353,10 @@ export const useAudioStore = defineStore('audio', {
         advancePlaybackGeneration()
         try {
           audio.pause()
+          audio.removeAttribute('src')
+          activeMediaSourceUrl = ''
+          listeningSession = null
+          audio.load()
         } catch {}
         this._reportPlaybackError(new Error('playback startup timeout'))
       })
@@ -1663,7 +1689,7 @@ export const useAudioStore = defineStore('audio', {
       if (!song || !audio || song.isLocal) return false
 
       const previous = activeQualitySwitch?.song === song ? activeQualitySwitch : null
-      const oldUrl = previous?.previousSource ?? (song.url || audio.getAttribute('src') || '')
+      const oldUrl = previous?.previousSource ?? (audio.getAttribute('src') || song.url || '')
       previous?.controller.abort()
 
       // 查找对应音质配置

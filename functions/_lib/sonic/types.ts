@@ -30,7 +30,7 @@ export interface SonicAttempt {
   ok: boolean;
   ms: number;
   error?: string;
-  errorCode?: 'UPSTREAM_TIMEOUT';
+  errorCode?: 'UPSTREAM_TIMEOUT' | 'UPSTREAM_UNAVAILABLE' | 'UPSTREAM_RATE_LIMITED';
 }
 
 export interface SonicWord {
@@ -204,6 +204,8 @@ export interface SonicSearchResponse {
 }
 
 export interface SonicSearchOptions {
+  nocache?: boolean;
+  interactive?: boolean;
   page?: number;
   count?: number;
   platform?: string;

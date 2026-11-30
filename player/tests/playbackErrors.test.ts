@@ -82,7 +82,7 @@ describe('播放错误 HTTP 诊断', () => {
     vi.stubGlobal('fetch', fetchMock)
     for (const [status, message, kind] of [
       [503, 'The music service is degraded. Please retry later.', 'stream-degraded-fail'],
-      [404, '当前曲目暂无可用音源或受版权限制', 'track-fail'],
+      [404, 'This audio source is unavailable. Try another track.', 'track-fail'],
       [429, 'The music service is busy (rate limited). Please retry in a moment.', null],
       [403, 'This track is unavailable due to copyright restrictions.', null],
     ] as const) {

@@ -54,7 +54,10 @@ export async function searchNexus(
   options: SonicSearchOptions & { request?: Request } = {},
   env?: AppEnv,
 ): Promise<NexusSearchResult> {
-  const budget = createRuntimeAbortBudget([options.signal, options.request?.signal], getSonicConfig(env).timeoutMs);
+  const timeoutMs = getSonicConfig(env).timeoutMs;
+  const budget = createRuntimeAbortBudget(
+    [options.signal, options.request?.signal], options.interactive ? Math.min(timeoutMs, 2500) : timeoutMs,
+  );
   try {
     budget.signal.throwIfAborted();
     const result = await searchNexusWithinBudget(query, { ...options, signal: budget.signal }, env);
@@ -91,9 +94,10 @@ async function searchNexusWithinBudget(
       q: query,
       page: String(page),
       count: String(count),
-      nocache: '1',
     });
-    const engineTimeout = Math.min(config.engineTimeoutMs, config.timeoutMs);
+    if (options.nocache) q.set('nocache', '1');
+    if (options.interactive) q.set('interactive', '1');
+    const engineTimeout = Math.min(config.engineTimeoutMs, config.timeoutMs, options.interactive ? 1500 : Infinity);
     const engineRes = await callLocalEngineJson<{
       brand?: string;
       data?: SonicSearchData;
@@ -125,6 +129,13 @@ async function searchNexusWithinBudget(
       };
     }
 
+    if (engineRes.status === 429) {
+      return {
+        data: { query, page, count: 0, total: 0, totalKnown: false, tracks: [] },
+        attempts: [{ provider: 'local-engine', ok: false, ms: engineRes.latencyMs, errorCode: 'UPSTREAM_RATE_LIMITED' }],
+        degraded: true, allProvidersFailed: true, noStore: true,
+      };
+    }
     degraded = true;
     degradedReason = engineRes.error || 'local_engine_unavailable';
     attempts.push({
@@ -196,6 +207,7 @@ async function searchNexusWithinBudget(
         return { provider: String(provider.name), tracks, attempt };
       } catch (err: any) {
         const timedOut = err?.name === 'TimeoutError';
+        const rateLimited = Number(err?.status) === 429 || /HTTP 429(?:\b|$)/i.test(String(err?.message || ''));
         const attempt: SonicAttempt = {
           provider: pLabel,
           via,
@@ -203,7 +215,7 @@ async function searchNexusWithinBudget(
           ok: false,
           ms: Date.now() - pStart,
           error: timedOut ? 'Upstream search timeout' : redactSensitiveString(err?.message || 'Upstream search failed'),
-          ...(timedOut ? { errorCode: UPSTREAM_TIMEOUT } : {}),
+          errorCode: timedOut ? UPSTREAM_TIMEOUT : rateLimited ? 'UPSTREAM_RATE_LIMITED' : undefined,
         };
         return { provider: String(provider.name), tracks: [], attempt };
       }

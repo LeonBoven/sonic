@@ -1,5 +1,6 @@
 export default {
   home: {
+    sectionsUnavailable: 'Some home content is temporarily unavailable.',
     recommendPlaylists: 'Recommended Playlists',
     hotSongs: 'Hot Tracks',
     playlistFallback: 'Playlist',
@@ -280,6 +281,7 @@ export default {
       themeModeDesc: 'Choose interface theme',
       uiLanguage: 'Language',
       uiLanguageDesc: 'Choose interface language',
+      preferDirectPlayback: 'Prefer direct playback',
       audioQuality: {
         title: 'Audio Quality',
         desc: 'Select playback quality',
