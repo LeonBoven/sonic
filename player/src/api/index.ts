@@ -7,7 +7,7 @@
 // ═══════ 轮播图 ═══════
 
 /** 获取首页 Banner 轮播图 */
-export const banner = (params?: { type?: 0 | 1 | 2 | 3 }) => httpGet('/banner', params)
+export const banner = (params?: { type?: 0 | 1 | 2 | 3 }, signal?: AbortSignal) => httpGet('/banner', params, { signal })
 
 // ═══════ 登录相关 ═══════
 
@@ -73,7 +73,10 @@ export const cloudSearch = (params: {
   offset?: number
   nocache?: 1
   type?: 1 | 10 | 100 | 1000 | 1002 | 1004 | 1006 | 1009 | 1014 | 1018 | 2000
-}, signal?: AbortSignal) => httpGet('/cloudsearch', params, { signal })
+}, signal?: AbortSignal) => httpGet('/cloudsearch', params, { signal }).catch(error => {
+  signal?.throwIfAborted()
+  throw error
+})
 
 /** 搜索建议 */
 export const searchSuggest = (
@@ -102,7 +105,7 @@ export const songUrlV1 = (params: {
   title?: string
   artist?: string
   level?: 'standard' | 'higher' | 'exhigh' | 'lossless' | 'hires' | 'jyeffect' | 'sky' | 'jymaster'
-}) => httpGet('/song/url/v1', params)
+}, signal?: AbortSignal) => httpGet('/song/url/v1', params, { signal })
 
 /** 检查音乐是否可用 */
 export const checkMusic = (params: { id: string; br?: number }) => httpGet('/check/music', params)
@@ -186,9 +189,9 @@ export const topPlaylist = (params: {
   cat?: string
   limit?: number
   offset?: number
-}) => httpGet('/top/playlist', params)
+}, signal?: AbortSignal) => httpGet('/top/playlist', params, { signal })
 
-export const topSong = (params: { type: 0 | 7 | 96 | 8 | 16 }) => httpGet('/top/song', params)
+export const topSong = (params: { type: 0 | 7 | 96 | 8 | 16 }, signal?: AbortSignal) => httpGet('/top/song', params, { signal })
 
 export const toplist = () => httpGet('/toplist')
 
@@ -209,7 +212,7 @@ export const mvAll = (params: {
   order?: string
   limit?: number
   offset?: number
-}) => httpGet('/mv/all', params)
+}, signal?: AbortSignal) => httpGet('/mv/all', params, { signal })
 export const searchSong = (params: { keywords: string; limit?: number; offset?: number }) =>
   httpGet('/search', params)
 
@@ -217,14 +220,14 @@ export const searchSong = (params: { keywords: string; limit?: number; offset?: 
 export const lyric = (params: { id: number | string }) => httpGet('/lyric', params)
 
 // 推荐相关
-export const personalized = (params?: { limit?: number }) => httpGet('/personalized', params)
-export const personalizedNewsong = (params?: { limit?: number }) =>
-  httpGet('/personalized/newsong', params)
-export const personalizedMv = (params?: { limit?: number }) =>
-  httpGet('/personalized/mv', params)
+export const personalized = (params?: { limit?: number }, signal?: AbortSignal) => httpGet('/personalized', params, { signal })
+export const personalizedNewsong = (params?: { limit?: number }, signal?: AbortSignal) =>
+  httpGet('/personalized/newsong', params, { signal })
+export const personalizedMv = (params?: { limit?: number }, signal?: AbortSignal) =>
+  httpGet('/personalized/mv', params, { signal })
 export const playlistCatlist = () => httpGet('/playlist/catlist')
-export const topArtists = (params?: { limit?: number; offset?: number }) =>
-  httpGet('/top/artists', params)
+export const topArtists = (params?: { limit?: number; offset?: number }, signal?: AbortSignal) =>
+  httpGet('/top/artists', params, { signal })
 export const artistList = (params?: {
   type?: number
   area?: number

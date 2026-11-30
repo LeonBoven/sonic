@@ -14,6 +14,7 @@ import {
 } from '@/api'
 import { BRAND_PRODUCT } from '@/config/brand'
 import { useI18n } from 'vue-i18n'
+import { useHomeSections } from '@/composables/useHomeSections'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { Swiper, SwiperSlide } from 'swiper/vue'
 import { Navigation, Pagination, Autoplay, EffectCoverflow } from 'swiper/modules'
@@ -68,93 +69,37 @@ const state = reactive({
   hotSongs: [] as SongData[],
   artists: [] as ArtistData[],
   mvs: [] as MVData[],
-  isLoading: true,
   swiper: null as SwiperClass | null,
 })
 
-const { banners, recommendPlaylists, hotSongs, artists, mvs, isLoading } = toRefs(state)
+const { banners, recommendPlaylists, hotSongs, artists, mvs } = toRefs(state)
 
-const loadData = async () => {
-  state.isLoading = true
-  try {
-    const [bRes, pRes, sRes, aRes, mRes] = await Promise.allSettled([
-      banner({ type: 0 }),
-      topPlaylist({ order: 'hot', limit: 24 }),
-      topSong({ type: 0 }),
-      topArtists({ limit: 16 }),
-      personalizedMv({ limit: 12 }),
-    ])
+const { isLoading, loadFailed, loadSections } = useHomeSections()
+const hasHomeContent = computed(() =>
+  Boolean(banners.value.length || recommendPlaylists.value.length || hotSongs.value.length || artists.value.length || mvs.value.length)
+)
 
-    if (bRes.status === 'fulfilled' && bRes.value) {
-      state.banners = transformBanners(bRes.value as Record<string, unknown>, 6)
-    }
-
-    // 推荐歌单：填满 4*6 = 24 项，避免出现留白
-    if (pRes.status === 'fulfilled' && pRes.value) {
-      let playlists = transformPlaylists(
-        pRes.value as Record<string, unknown>,
-        24,
-        t('home.playlistFallback')
-      )
-      if (playlists.length < 24) {
-        try {
-          const fallbackRes: any = await personalized({ limit: 24 })
-          const fallbackList = transformPlaylists(fallbackRes, 24, t('home.playlistFallback'))
-          const existingIds = new Set(playlists.map(p => p.id))
-          for (const item of fallbackList) {
-            if (!existingIds.has(item.id)) {
-              playlists.push(item)
-              existingIds.add(item.id)
-            }
-            if (playlists.length >= 24) break
-          }
-        } catch {}
-      }
-      state.recommendPlaylists = playlists.slice(0, 24)
-    } else {
-      try {
-        const fallbackRes: any = await personalized({ limit: 24 })
-        state.recommendPlaylists = transformPlaylists(
-          fallbackRes,
-          24,
-          t('home.playlistFallback')
-        ).slice(0, 24)
-      } catch {}
-    }
-
-    if (sRes.status === 'fulfilled' && sRes.value) {
-      state.hotSongs = transformTopSongs(sRes.value as Record<string, unknown>, 12)
-    }
-    if (aRes.status === 'fulfilled' && aRes.value) {
-      state.artists = transformArtists(aRes.value as Record<string, unknown>, 16)
-    }
-
-    // 推荐MV：保证至少 2 行完整（6列下至少 12 个，无缺漏留白）
-    let mvList: MVData[] = []
-    if (mRes.status === 'fulfilled' && mRes.value) {
-      mvList = transformMVs(mRes.value as Record<string, unknown>, 12)
-    }
-    if (mvList.length < 12) {
-      try {
-        const fallbackMvRes: any = await mvAll({ limit: 12, order: '最新' })
-        const fallbackMvs = transformMVList(fallbackMvRes, 12)
-        const existingIds = new Set(mvList.map(item => item.id))
-        for (const item of fallbackMvs) {
-          if (!existingIds.has(item.id)) {
-            mvList.push(item)
-            existingIds.add(item.id)
-          }
-          if (mvList.length >= 12) break
-        }
-      } catch (e) {
-        console.warn('Failed to supplement MVs via mvAll:', e)
-      }
-    }
-    state.mvs = mvList.slice(0, 12)
-  } finally {
-    state.isLoading = false
-  }
-}
+const loadData = () => loadSections(signal => [
+  banner({ type: 0 }, signal).then(data => {
+    state.banners = transformBanners(data as Record<string, unknown>, 6)
+  }),
+  topPlaylist({ order: 'hot', limit: 24 }, signal).then(async data => {
+    const playlists = transformPlaylists(data as Record<string, unknown>, 24, t('home.playlistFallback'))
+    state.recommendPlaylists = playlists.length ? playlists : transformPlaylists(
+      await personalized({ limit: 24 }, signal) as Record<string, unknown>, 24, t('home.playlistFallback')
+    )
+  }),
+  topSong({ type: 0 }, signal).then(data => {
+    state.hotSongs = transformTopSongs(data as Record<string, unknown>, 12)
+  }),
+  topArtists({ limit: 16 }, signal).then(data => {
+    state.artists = transformArtists(data as Record<string, unknown>, 16)
+  }),
+  personalizedMv({ limit: 12 }, signal).then(async data => {
+    const mvs = transformMVs(data as Record<string, unknown>, 12)
+    state.mvs = mvs.length ? mvs : transformMVList(await mvAll({ limit: 12, order: '最新' }, signal) as Record<string, unknown>, 12)
+  }),
+])
 
 const { playAll } = usePlayActions()
 const activePlayingPlaylistId = ref<number | string | null>(null)
@@ -443,8 +388,12 @@ onMounted(() => {
 <template>
   <div class="flex-1 overflow-hidden">
     <div class="custom-scrollbar h-full overflow-y-auto">
-      <HomeSkeleton v-if="isLoading" />
+      <HomeSkeleton v-if="isLoading && !hasHomeContent" />
       <div v-else class="space-y-10 p-5 pb-8">
+        <div v-if="loadFailed" class="flex items-center gap-3 text-sm" role="status">
+          <span>{{ t('home.sectionsUnavailable') }}</span>
+          <button type="button" class="min-h-11 px-2 font-medium underline" :disabled="isLoading" @click="loadData">{{ t('common.retry') }}</button>
+        </div>
         <!-- ═══════ Banner 轮播 ═══════ -->
         <section
           v-if="banners.length"

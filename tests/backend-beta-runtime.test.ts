@@ -271,6 +271,21 @@ describe('Nexus search deadlines', () => {
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
+  it('shares an in-flight public search and surfaces a provider throttle without duplicate requests', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onlyNetease = { ...env, SONIC_ENABLE_QQ: '0', SONIC_ENABLE_KUGOU: '0' };
+    const first = handleNexusSearchRequest(request(), onlyNetease);
+    const second = handleNexusSearchRequest(request(), onlyNetease);
+    await vi.advanceTimersByTimeAsync(0);
+    for (const response of await Promise.all([first, second])) {
+      expect(response.status).toBe(429);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      expect((await response.json()).error.code).toBe('UPSTREAM_RATE_LIMITED');
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels outstanding provider bodies on client disconnect', async () => {
     const cancelled = vi.fn();
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ cancel: cancelled }))));

@@ -61,6 +61,17 @@ function streamCacheControl(target: URL, upstreamHeaders: Headers, status: numbe
   return 'public, max-age=600';
 }
 
+function streamRateLimitResponse(retryAfter: string | null): Response {
+  recordStreamMetric('err_429');
+  const headers = corsHeaders({ 'Cache-Control': 'no-store' });
+  const delay = retryAfter?.trim() ?? '';
+  if (/^\d{1,5}$/.test(delay)) headers.set('Retry-After', delay);
+  return jsonResponse(
+    { brand: 'Sonic', error: { code: 'UPSTREAM_RATE_LIMITED', message: '上游音频 CDN 触发限流，请稍后重试' } },
+    { status: 429, headers },
+  );
+}
+
 const VALID_PARTIAL_CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
 const VALID_UNSATISFIABLE_CONTENT_RANGE = /^bytes \*\/(\d+)$/i;
 
@@ -171,27 +182,34 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
       );
 
       if (!resolved || !resolved.url) {
-        recordStreamMetric('err_404');
+        const attempts = resolved?.attempts || [];
+        const unavailable = attempts.some(attempt =>
+          attempt.errorCode === 'UPSTREAM_TIMEOUT' || attempt.errorCode === 'UPSTREAM_UNAVAILABLE',
+        );
+        const rateLimited = attempts.some(attempt => attempt.errorCode === 'UPSTREAM_RATE_LIMITED');
+        const status = rateLimited ? 429 : unavailable ? 503 : 404;
+        recordStreamMetric(rateLimited ? 'err_429' : unavailable ? 'err_5xx' : 'err_404');
         return jsonResponse(
           {
             brand: 'Sonic',
             error: {
-              code: 'STREAM_NOT_FOUND',
-              message: '当前曲目暂无可用音源或受版权限制',
+              code: rateLimited ? 'UPSTREAM_RATE_LIMITED' : unavailable ? 'STREAM_UNAVAILABLE_DEGRADED' : 'STREAM_NOT_FOUND',
+              message: status !== 404 ? '音源暂时不可用，请稍后重试' : '当前曲目暂无可用音源或受版权限制',
             },
-            degraded: false,
+            degraded: unavailable,
             meta: {
               cached: false,
               cacheLevel: 'none',
               provider: 'none',
-              attempts: resolved?.attempts || [],
+              attempts,
             },
           },
           {
-            status: 404,
+            status,
             headers: corsHeaders({
               'Cache-Control': 'no-store',
               'X-Sonic-Stream-Type': 'unavailable',
+              ...(unavailable ? { 'X-Sonic-Degraded': '1' } : {}),
               'Access-Control-Expose-Headers': 'X-Sonic-Stream-Type',
             }),
           },
@@ -217,6 +235,9 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
           );
           if (engineStream.ok && engineStream.response) {
             const outHeaders = new Headers(engineStream.response.headers);
+    // The Engine checks CORS for its own origin. Only this gateway can approve
+    // a direct URL for the origin that hosts the browser player.
+    outHeaders.delete('X-Sonic-Playback-Url');
             outHeaders.set('X-Sonic-Provider', 'local-synthetic');
             outHeaders.set('X-Sonic-Via', 'local-engine');
             if (engineStream.response.status === 206) recordStreamMetric('proxied_206');
@@ -269,6 +290,12 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
       }
     } catch (err: any) {
       request.signal.throwIfAborted();
+      if (err?.name === 'TimeoutError') {
+        recordStreamMetric('err_timeout');
+        return jsonResponse({ brand: 'Sonic', degraded: true, error: { code: 'UPSTREAM_TIMEOUT', message: '音源暂时不可用，请稍后重试' } }, {
+          status: 504, headers: corsHeaders({ 'Cache-Control': 'no-store', 'X-Sonic-Degraded': '1' }),
+        });
+      }
       recordStreamMetric('err_5xx');
       return errorResponse(redactSensitiveString(err?.message || '解析音频流失败'), 502);
     }
@@ -285,15 +312,24 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
     !targetParam &&
     (request.method === 'GET' || request.method === 'HEAD');
 
+  let triedEngineStream = false;
   const tryLocalEngineStreamFallback = async (): Promise<Response | null> => {
-    if (!canFallbackToLocalEngine) return null;
+    if (!canFallbackToLocalEngine || triedEngineStream) return null;
+    triedEngineStream = true;
     const engineStream = await callLocalEngineStream(
       `/api/music/stream${url.search}`,
       env,
-      { request, method: request.method as 'GET' | 'HEAD', signal: request.signal },
+      {
+        request, method: request.method as 'GET' | 'HEAD', signal: request.signal,
+        timeoutMs: streamMode === 'playback' ? 4000 : undefined,
+      },
     );
     if (!engineStream.ok || !engineStream.response) return null;
     const st = engineStream.response.status;
+    if (st === 429) {
+      void engineStream.response.body?.cancel().catch(() => {});
+      return streamRateLimitResponse(engineStream.response.headers.get('retry-after'));
+    }
     if (st !== 200 && st !== 206) {
       void engineStream.response.body?.cancel().catch(() => {});
       return null;
@@ -319,7 +355,10 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
     });
   };
 
-  if (canFallbackToLocalEngine && targetUrl.hostname.toLowerCase().endsWith('.kuwo.cn')) {
+  if (canFallbackToLocalEngine && (
+    (streamMode === 'playback' && request.method === 'GET' && resolvedVia.startsWith('local-engine')) ||
+    targetUrl.hostname.toLowerCase().endsWith('.kuwo.cn')
+  )) {
     const enginePreferred = await tryLocalEngineStreamFallback();
     if (enginePreferred) return enginePreferred;
   }
@@ -338,6 +377,9 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
       requestHeaders.Referer = 'https://y.qq.com/';
     }
 
+    if (streamMode === 'playback' && request.method === 'HEAD' && resolvedCorsSafe && !resolvedReferer) {
+      requestHeaders.Origin = url.origin;
+    }
     const rangeHeader = request.headers.get('Range');
     if (rangeHeader) {
       requestHeaders.Range = rangeHeader;
@@ -418,22 +460,8 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
     }
 
     if (status === 429) {
-      upstream.body?.cancel().catch(() => {});
-      const engineFallback = await tryLocalEngineStreamFallback();
-      if (engineFallback) return engineFallback;
-      recordStreamMetric('err_429');
-      const h429 = corsHeaders({ 'Cache-Control': 'no-store' });
-      const retryAfter = (upstream.headers.get('retry-after') || '').trim();
-      if (/^\d{1,5}$/.test(retryAfter)) {
-        h429.set('Retry-After', retryAfter);
-      }
-      return jsonResponse(
-        {
-          brand: 'Sonic',
-          error: { code: 'UPSTREAM_RATE_LIMITED', message: '上游音频 CDN 触发限流，请稍后重试' },
-        },
-        { status: 429, headers: h429 },
-      );
+      void upstream.body?.cancel().catch(() => {});
+      return streamRateLimitResponse(upstream.headers.get('retry-after'));
     }
 
     if (status >= 500) {
@@ -560,15 +588,22 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
 
     // Resolve and validate every redirect before emitting a Location. If any hop was
     // signed, private, or the final host's CORS policy is unknown, reuse the fetched body.
-    if (
-      allowTrial && streamMode === 'redirect' &&
-      resolvedCorsSafe &&
+    const publicPlaybackUrl = allowTrial && resolvedCorsSafe &&
       finalTargetUrl.protocol === 'https:' &&
       finalTargetUrl.origin === targetUrl.origin &&
       !upstreamSensitive &&
       !hasSensitiveStreamQuery(finalTargetUrl) &&
-      !/private|no-store/i.test(upstream.headers.get('cache-control') || '')
-    ) {
+      !/private|no-store/i.test(upstream.headers.get('cache-control') || '');
+    const upstreamOrigin = upstream.headers.get('access-control-allow-origin');
+    if (streamMode === 'playback' && request.method === 'HEAD' && !targetParam &&
+        (upstreamOrigin === '*' || upstreamOrigin === url.origin) &&
+        publicPlaybackUrl && !resolvedReferer && !resolvedTrial &&
+        resolvedStreamType === 'full' && completenessEvidence === 'provider' &&
+        (status === 206 || /^bytes$/i.test(upstream.headers.get('accept-ranges') || ''))) {
+      headers.set('X-Sonic-Playback-Url', finalTargetUrl.toString());
+      headers.set('Cache-Control', 'private, no-store');
+    }
+    if (streamMode === 'redirect' && publicPlaybackUrl) {
       void upstream.body?.cancel().catch(() => {});
       for (const name of ['Content-Length', 'Content-Range', 'Content-Type', 'ETag', 'Last-Modified', 'Accept-Ranges']) {
         headers.delete(name);
