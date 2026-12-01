@@ -175,6 +175,7 @@ declare global {
   const songIdentityKey: typeof import('../utils/songIdentity').songIdentityKey
   const songPlaybackSource: typeof import('../utils/audioUtils').songPlaybackSource
   const songSourceCandidates: typeof import('../utils/audioUtils').songSourceCandidates
+  const songSourceLabel: typeof import('../utils/audioUtils').songSourceLabel
   const songSourcePair: typeof import('../utils/audioUtils').songSourcePair
   const sonicBlogBridge: typeof import('../utils/sonicBlogBridge').sonicBlogBridge
   const storeToRefs: typeof import('pinia').storeToRefs

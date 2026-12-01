@@ -1,3 +1,5 @@
+import { formatCoverUrl, getProxyCoverUrl } from './imageUrl'
+
 /**
  * 图像颜色提取工具
  * 从图片中提取主色调和配色方案
@@ -230,8 +232,7 @@ export async function extractColorsFromImage(imageUrl: string): Promise<ColorPal
       resolve(DEFAULT_PALETTE)
     }
 
-    // 添加时间戳避免缓存问题
-    img.src = imageUrl.includes('?') ? imageUrl : `${imageUrl}?t=${Date.now()}`
+    img.src = imageUrl
   })
 }
 
@@ -266,24 +267,27 @@ export function generateGradientFromColor(hexColor: string, count: number = 3): 
 /**
  * 缓存颜色调色板,避免重复提取
  */
-const colorCache = new Map<string, ColorPalette>()
+const colorCache = new Map<string, Promise<ColorPalette>>()
 
-export async function getColorPalette(imageUrl: string, useCache: boolean = true): Promise<ColorPalette> {
-  if (useCache && colorCache.has(imageUrl)) {
-    return colorCache.get(imageUrl)!
-  }
+export function getColorPalette(imageUrl: string): Promise<ColorPalette> {
+  // Display covers directly. Canvas pixel extraction requires a readable image.
+  const normalized = formatCoverUrl(imageUrl, { size: 128 })
+  const url = new URL(normalized, window.location.href)
+  const input = url.protocol === 'https:' && url.origin !== window.location.origin
+    ? getProxyCoverUrl(url.href)
+    : normalized
+  let palette = colorCache.get(input)
+  if (!palette) {
+    palette = extractColorsFromImage(input)
+    colorCache.set(input, palette)
+    void palette.catch(() => {
+      if (colorCache.get(input) === palette) colorCache.delete(input)
+    })
 
-  const palette = await extractColorsFromImage(imageUrl)
-
-  if (useCache) {
-    colorCache.set(imageUrl, palette)
-
-    // 限制缓存大小
     if (colorCache.size > 50) {
       const firstKey = colorCache.keys().next().value
       if (firstKey !== undefined) colorCache.delete(firstKey)
     }
   }
-
   return palette
 }

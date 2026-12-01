@@ -187,13 +187,13 @@ describe('release follow-up playback source pairing', () => {
     expect(asUrl(other.url!).searchParams.get('id')).toBe('6002')
   })
 
-  it('bounds automatic failures and does not try another song/provider', async () => {
+  it('does not cycle the same gateway source again after a terminal failure', async () => {
     const target = song('qq:bounded')
     const { store, audio } = ready(target)
     vi.mocked(audio.play).mockRejectedValue(new Error('source unavailable'))
     const report = vi.spyOn(store, '_reportPlaybackError').mockImplementation(() => {})
     await store.playSong(target, 0, true)
-    expect(audio.play).toHaveBeenCalledTimes(4)
+    expect(audio.play).toHaveBeenCalledOnce()
     expect(report).toHaveBeenCalledOnce()
     expect(asUrl(target.url!).searchParams.get('source')).toBe('qq')
     expect(asUrl(target.url!).searchParams.get('id')).toBe('bounded')
@@ -210,20 +210,18 @@ describe('release follow-up playback source pairing', () => {
     const { store, audio } = ready(target)
     vi.mocked(audio.play)
       .mockRejectedValueOnce(new Error('first source unavailable'))
-      .mockRejectedValueOnce(new Error('second source unavailable'))
-      .mockRejectedValueOnce(new Error('third source unavailable'))
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('later transient failure'))
       .mockResolvedValueOnce(undefined)
 
     await store.playSong(target, 0, true)
-    expect(audio.play).toHaveBeenCalledTimes(4)
+    expect(audio.play).toHaveBeenCalledTimes(2)
 
     // The first episode consumed every fallback slot, but it ended in a
     // successful start.  A later independent failure must receive a fresh
     // bounded budget instead of being reported immediately as exhausted.
     await store.playSong(target, 0, true)
-    expect(audio.play).toHaveBeenCalledTimes(6)
+    expect(audio.play).toHaveBeenCalledTimes(4)
     expect(store.audio.error).toBeNull()
   })
 })

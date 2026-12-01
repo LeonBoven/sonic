@@ -113,7 +113,7 @@ const visualizerGradient = computed(() => {
 const extractCoverColors = async (coverUrl?: string) => {
   if (!coverUrl) return
   try {
-    const palette = await getColorPalette(formatCoverUrl(coverUrl, { size: 128 }))
+    const palette = await getColorPalette(coverUrl)
     state.footerGradient = palette.gradient
   } catch (error) {
     console.error('Failed to extract footer colors:', error)

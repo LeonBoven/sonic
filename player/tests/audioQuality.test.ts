@@ -20,6 +20,14 @@ class FakeAudio extends EventTarget {
     return name === 'src' ? this.src : null
   }
 
+  hasAttribute(name: string) {
+    return Boolean(this.getAttribute(name))
+  }
+
+  removeAttribute(name: string) {
+    if (name === 'src') this.src = ''
+  }
+
   load() {
     this.currentTime = 0
     this.readyState = 0

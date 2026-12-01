@@ -102,6 +102,13 @@ export function mapSonicTrackToRecommendSong(t: any): RecommendSongItem {
   const title = t.title || t.name || ''
   const artist = t.artist || ''
   const durMs = normalizeDurationMs(t.duration)
+  const preferred = t.sources?.[0]
+  const platform = t.platform && t.platform !== 'sonic' ? t.platform : preferred?.platform
+  const streamParams = new URLSearchParams({
+    id: String(platform === preferred?.platform && t.platform === 'sonic' ? preferred.platformId : rawId),
+    title, artist,
+  })
+  if (platform) streamParams.set('source', platform)
   return {
     id: rawId,
     name: title,
@@ -115,7 +122,7 @@ export function mapSonicTrackToRecommendSong(t: any): RecommendSongItem {
     dt: durMs,
     url:
       t.streamUrl ||
-      `/api/music/stream?id=${encodeURIComponent(String(rawId))}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+      `/api/music/stream?${streamParams}`,
     sha: t.sha || '',
     mediaMetadataVerified: t.mediaMetadataVerified === true,
     qualityBadge: t.qualityBadge || undefined,

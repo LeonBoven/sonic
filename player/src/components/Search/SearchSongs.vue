@@ -143,7 +143,7 @@ const fetchSongs = async (nocache = false) => {
             nocache,
           },
           recommendStore.buildRequestHeaders(true),
-          stageSignal(3000)
+          stageSignal(4500)
         )
         if (controller.signal.aborted || generation !== requestGeneration) return
         state.suggestions = smartRes.suggestions || []

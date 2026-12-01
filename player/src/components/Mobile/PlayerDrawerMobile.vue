@@ -482,7 +482,7 @@ const playModeIcon = computed(() => {
     aria-modal="true"
     :aria-label="t('player.fullPlayerAria')"
     tabindex="-1"
-    class="bg-overlay/95 fixed inset-0 z-9999 flex flex-col outline-none"
+    class="fixed inset-0 z-9999 isolate flex flex-col bg-[var(--glass-bg-solid)] outline-none"
   >
     <!-- 封面模糊背景（可切换启用） -->
     <div v-show="useCoverBg" class="absolute inset-0 -z-10 overflow-hidden">

@@ -89,6 +89,19 @@ export const songPlaybackSource = (song: Partial<Song>): SongSourcePair | undefi
   return candidates[0]
 }
 
+const sourceLabels: Record<string, string> = {
+  netease: '网易云',
+  qq: 'QQ',
+  kuwo: '酷我',
+  kugou: '酷狗',
+}
+
+export const songSourceLabel = (song: Song): string | undefined => {
+  if (song.isLocal || isPrivateLocalImport(song)) return undefined
+  const pair = streamSourcePair(song.streamUrl || song.url) || songPlaybackSource(song)
+  return pair ? sourceLabels[pair.platform] : undefined
+}
+
 /**
  * 格式化时间（秒）为 mm:ss 格式
  * @param seconds 秒数

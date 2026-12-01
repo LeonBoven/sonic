@@ -4,6 +4,7 @@ import { useAudio } from '@/composables/useAudio'
 import type { Song } from '@/stores/interface'
 import { formatDurationOrDash } from '@/utils/time'
 import { formatCoverUrl } from '@/utils/imageUrl'
+import { songSourceLabel } from '@/utils/audioUtils'
 import { songIdentityKey } from '@/utils/songIdentity'
 
 type ListVariant = 'compact' | 'card'
@@ -78,7 +79,7 @@ const qualityLabel = (song: Song) => song.actualAudioLabel || (song.mediaMetadat
         </div>
       </div>
       <div class="min-w-0 flex-1">
-        <div class="flex items-start gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <p
             :title="song.name"
             class="song-name min-w-0 break-words whitespace-normal text-sm font-medium"
@@ -86,6 +87,11 @@ const qualityLabel = (song: Song) => song.actualAudioLabel || (song.mediaMetadat
           >
             {{ song.name }}
           </p>
+          <span
+            v-if="songSourceLabel(song)"
+            data-testid="song-source"
+            class="shrink-0 whitespace-nowrap rounded-full border border-glass bg-button-glass px-1.5 py-0.5 text-[11px] leading-none text-primary/75"
+          >{{ songSourceLabel(song) }}</span>
           <span
             v-if="qualityLabel(song)"
             :title="qualityLabel(song)"
@@ -142,7 +148,7 @@ const qualityLabel = (song: Song) => song.actualAudioLabel || (song.mediaMetadat
         />
       </div>
       <div class="min-w-0 flex-1">
-        <div class="flex items-start gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <p
             :title="song.name"
             class="song-name min-w-0 break-words whitespace-normal text-sm font-medium"
@@ -150,6 +156,11 @@ const qualityLabel = (song: Song) => song.actualAudioLabel || (song.mediaMetadat
           >
             {{ song.name }}
           </p>
+          <span
+            v-if="songSourceLabel(song)"
+            data-testid="song-source"
+            class="shrink-0 whitespace-nowrap rounded-full border border-glass bg-button-glass px-1.5 py-0.5 text-[11px] leading-none text-primary/75"
+          >{{ songSourceLabel(song) }}</span>
           <span
             v-if="qualityLabel(song)"
             :title="qualityLabel(song)"

@@ -18,6 +18,7 @@ export interface UserInfo {
 }
 
 export interface AuthState {
+  oauthEnabled: boolean
   user: UserInfo | null
   isAuthenticated: boolean
   isLoading: boolean
@@ -32,12 +33,20 @@ export function notifyAccountSessionChange(): void {
   safeStorage.setItem(ACCOUNT_SESSION_NOTICE, Array.from(crypto.getRandomValues(new Uint32Array(2))).join('-'))
 }
 
-const requests = new WeakMap<object, { verification: number; logout: Promise<boolean> | null }>()
+interface AuthRequests {
+  verification: number
+  check?: Promise<UserInfo | null>
+  capability?: Promise<boolean>
+  capabilityKnown: boolean
+  logout?: Promise<boolean>
+}
+
+const requests = new WeakMap<object, AuthRequests>()
 
 function requestsFor(store: object) {
   let state = requests.get(store)
   if (!state) {
-    state = { verification: 0, logout: null }
+    state = { verification: 0, capabilityKnown: false }
     requests.set(store, state)
   }
   return state
@@ -51,6 +60,7 @@ function localProfile(user: UserInfo): UserInfo {
 
 export const useAuthStore = defineStore('auth', {
   state: (): AuthState => ({
+    oauthEnabled: false,
     user: null,
     isAuthenticated: false,
     isLoading: false,
@@ -100,39 +110,61 @@ export const useAuthStore = defineStore('auth', {
     },
 
     /** Server verification is authoritative; cached profile data never grants account access. */
-    async checkAuth(force = false): Promise<UserInfo | null> {
+    checkAuth(force = false): Promise<UserInfo | null> {
       const requests = requestsFor(this)
-      if (requests.logout) return null
+      if (requests.logout) return Promise.resolve(null)
+      if (requests.check) return requests.check
       const now = Date.now()
-      if (!force && this.verifiedAccountId && now - this.lastSyncTime < 5000) return this.user
+      if (!force && now - this.lastSyncTime < 5000) return Promise.resolve(this.user)
+
       const verification = ++requests.verification
       this.isLoading = true
-      try {
-        const response = await httpGet<{ ok: boolean; user?: UserInfo }>('/auth/user')
-        if (verification !== requests.verification) return null
-        if (response?.ok && response.user) {
-          if (this.verifiedAccountId !== response.user.id) this.sessionRevision++
-          this.user = localProfile(response.user)
-          this.isAuthenticated = true
-          this.lastSyncTime = now
-          this.isLoading = false
-          void this.activateLibraryForUser(response.user.id, force)
-          return this.user
+      const check = (async () => {
+        if (!requests.capabilityKnown) {
+          requests.capability ??= httpGet<{ auth?: { oauthEnabled?: boolean } }>('', undefined, {
+            signal: AbortSignal.timeout(4000),
+          }).then(api => {
+            requests.capabilityKnown = true
+            return api?.auth?.oauthEnabled === true
+          }).catch(() => false).finally(() => { requests.capability = undefined })
+          this.oauthEnabled = await requests.capability
         }
-      } catch {
-        // A network/API failure must not turn stale local profile data into a verified user.
-      }
-      if (verification !== requests.verification) return null
-      if (this.verifiedAccountId) this.sessionRevision++
-      this.user = null
-      this.isAuthenticated = false
-      this.lastSyncTime = now
-      this.isLoading = false
-      this.deactivateLibrary()
-      return null
+        if (verification !== requests.verification) return null
+        try {
+          if (this.oauthEnabled) {
+            const response = await httpGet<{ ok: boolean; user?: UserInfo }>('/auth/user')
+            if (verification !== requests.verification) return null
+            if (response?.ok && response.user) {
+              if (this.verifiedAccountId !== response.user.id) this.sessionRevision++
+              this.user = localProfile(response.user)
+              this.isAuthenticated = true
+              this.lastSyncTime = now
+              void this.activateLibraryForUser(response.user.id, force)
+              return this.user
+            }
+          }
+        } catch {
+          // A network/API failure must not turn stale local profile data into a verified user.
+        }
+        if (verification !== requests.verification) return null
+        if (this.verifiedAccountId) this.sessionRevision++
+        this.user = null
+        this.isAuthenticated = false
+        this.lastSyncTime = now
+        this.deactivateLibrary()
+        return null
+      })().finally(() => {
+        if (requests.check === check) requests.check = undefined
+        if (verification === requests.verification) this.isLoading = false
+      })
+      requests.check = check
+      return check
     },
 
     async refreshChangedSession(): Promise<void> {
+      const requests = requestsFor(this)
+      ++requests.verification
+      requests.check = undefined
       // Hide the previous account immediately while verifying the shared cookie.
       this.sessionRevision++
       this.user = null
@@ -143,13 +175,14 @@ export const useAuthStore = defineStore('auth', {
     },
 
     login(): void {
-      if (typeof window !== 'undefined') window.location.href = '/api/auth/login'
+      if (this.oauthEnabled && typeof window !== 'undefined') window.location.href = '/api/auth/login'
     },
 
     async logout(): Promise<boolean> {
       const requests = requestsFor(this)
       if (requests.logout) return requests.logout
       ++requests.verification
+      requests.check = undefined
       this.isLoading = true
       const logout = (async () => {
         try {
@@ -170,7 +203,7 @@ export const useAuthStore = defineStore('auth', {
       try {
         return await logout
       } finally {
-        requests.logout = null
+        requests.logout = undefined
         this.isLoading = false
       }
     },

@@ -19,7 +19,7 @@ const router = useRouter()
 const { t } = useI18n()
 const authStore = useAuthStore()
 const toastStore = useToastStore()
-const { user, isAuthenticated, isLoading } = storeToRefs(authStore)
+const { user, isAuthenticated, isLoading, oauthEnabled } = storeToRefs(authStore)
 
 const isOpen = ref(false)
 const menuRef = ref<HTMLElement | null>(null)
@@ -46,28 +46,8 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
-// 跨标签页感知 EpoMail 登录/登出变动
-const handleStorageChange = (e: StorageEvent) => {
-  if (
-    e.key === 'token' ||
-    e.key === 'loginEmail' ||
-    e.key === 'epo_sessions' ||
-    e.key === 'sonic_epomail_session'
-  ) {
-    authStore.checkAuth(true)
-  }
-}
-
-onMounted(() => {
-  authStore.checkAuth()
-  window.addEventListener('click', handleClickOutside)
-  window.addEventListener('storage', handleStorageChange)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('click', handleClickOutside)
-  window.removeEventListener('storage', handleStorageChange)
-})
+onMounted(() => window.addEventListener('click', handleClickOutside))
+onUnmounted(() => window.removeEventListener('click', handleClickOutside))
 
 const displayName = computed(() => {
   if (user.value?.name) return user.value.name
@@ -121,7 +101,12 @@ const handleLogout = async () => {
 </script>
 
 <template>
-  <div class="relative w-full">
+  <div v-if="!oauthEnabled" class="flex items-center gap-2.5 px-2 py-2 text-xs font-medium text-primary/75"
+    :class="{ 'justify-center': collapsed }" :aria-label="displayName" data-testid="sidebar-guest">
+    <span class="icon-[mdi--account-outline] size-5 shrink-0" aria-hidden="true"></span>
+    <span v-if="!collapsed">{{ displayName }}</span>
+  </div>
+  <div v-else class="relative w-full">
     <!-- 折叠模式触发器 -->
     <div v-if="collapsed" class="flex justify-center w-full">
       <button
@@ -235,7 +220,7 @@ const handleLogout = async () => {
       <div
         v-if="isOpen"
         ref="menuRef"
-        class="absolute z-50 rounded-2xl border border-glass bg-[#0a1426]/95 backdrop-blur-2xl p-2 shadow-[0_12px_36px_rgba(0,0,0,0.6)] text-primary"
+        class="absolute z-50 rounded-2xl border border-glass bg-[var(--glass-bg-solid)] p-2 shadow-[var(--glass-shadow-xl)] text-primary"
         :class="[
           collapsed
             ? 'bottom-0 left-[calc(100%+12px)] w-68'

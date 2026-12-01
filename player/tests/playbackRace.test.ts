@@ -120,13 +120,16 @@ describe('播放竞态：暂停/停止/切歌使在途请求失效', () => {
     const b = song(2002, 'B', '/api/music/stream?id=2002')
     store.setPlaylist([a, b], 0)
 
+    const oldPlay = deferred<void>()
     vi.mocked(store.audio.audio!.play)
-      .mockRejectedValueOnce(new Error('stale failure'))
+      .mockReturnValueOnce(oldPlay.promise)
       .mockResolvedValue(undefined as never)
 
     const playingA = store.playSong(a, 0, true)
-    const playingB = store.playSong(b, 1, true)
-    await Promise.all([playingA, playingB])
+    await vi.waitFor(() => expect(store.audio.audio!.play).toHaveBeenCalledOnce())
+    await store.playSong(b, 1, true)
+    oldPlay.reject(new Error('stale failure'))
+    await playingA
 
     expect(store.audio.currentSong?.id).toBe(2002)
     expect(store.audio.error).toBeNull()

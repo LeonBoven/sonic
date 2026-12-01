@@ -11,7 +11,7 @@ import { buildStreamCacheIdentifier, resolvePlayableStream, type ResolvedStreamI
 import { computeContentPolicyEpoch } from '../functions/_lib/sonic/licensing';
 import { clearSonicMemoryCacheForTest, getSonicCachedJson, putSonicCachedJson } from '../functions/_lib/sonic/cache';
 import { onRequest as stream } from '../functions/api/music/stream';
-import { resetRateLimitsForTest } from '../functions/_lib/sonic/security';
+import { buildRateLimitErrorResponse, resetRateLimitsForTest } from '../functions/_lib/sonic/security';
 
 const env: AppEnv = {
   SONIC_ENV: 'test', SONIC_LOCAL_ENGINE_URL: 'https://engine.invalid',
@@ -69,6 +69,7 @@ describe('release follow-up scoped stream cache retry', () => {
     expect(result.status).toBe(200)
     expect(result.headers.get('X-Sonic-Playback-Url')).toBe(direct ? 'https://m701.music.126.net/track.mp3' : null)
     if (direct) expect(result.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(result.headers.get('Access-Control-Expose-Headers')).toContain('X-Sonic-Playback-Url')
   })
 
   it.each([[503, 'STREAM_UNAVAILABLE_DEGRADED'], [429, 'UPSTREAM_RATE_LIMITED']])(
@@ -92,6 +93,22 @@ describe('release follow-up scoped stream cache retry', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain('https://engine.invalid/api/music/stream')
     expect(response.status).toBe(429)
     expect(response.headers.get('Retry-After')).toBe('12')
+  })
+
+  it('routes an explicit direct-CDN recovery via the local Engine and preserves its range', async () => {
+    engineMock.mockResolvedValue(engineSuccess(info('track', {
+      via: 'cf-direct', resolvedSource: 'netease', resolvedId: '1001', completenessEvidence: 'provider',
+    })))
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new Uint8Array(4), { status: 206, headers: {
+      'Content-Type': 'audio/mpeg', 'Content-Range': 'bytes 20-23/999',
+    } }))
+    const response = await stream({ request: request('&mode=proxy', { headers: { Range: 'bytes=20-23' } }), env })
+    expect(response.status).toBe(206)
+    expect(response.headers.get('Content-Range')).toBe('bytes 20-23/999')
+    expect(response.headers.get('X-Sonic-Playback-Url')).toBeNull()
+    expect(String(vi.mocked(fetch).mock.calls[0]?.[0])).toContain('https://engine.invalid/api/music/stream')
+    expect(new Headers(vi.mocked(fetch).mock.calls[0]?.[1]?.headers).get('Range')).toBe('bytes=20-23')
+    await response.arrayBuffer()
   })
 
   it('keeps unverified URLs playable but requires trusted completeness evidence for a full download', async () => {
@@ -292,3 +309,15 @@ describe('release follow-up retry cancellation', () => {
     expect(await getSonicCachedJson('stream-url-v1', cacheId, env)).toBeNull();
   });
 });
+
+it('exposes durable limiter policy and cooldown headers to browsers on the 429 response', () => {
+  const response = buildRateLimitErrorResponse({
+    allowed: false, tier: 'anonymous', limit: 240, remaining: 0, resetSec: 37, backend: 'durable-object',
+  })
+  expect(response.status).toBe(429)
+  expect(response.headers.get('Retry-After')).toBe('37')
+  const exposed = response.headers.get('Access-Control-Expose-Headers')?.toLowerCase().split(/,\s*/)
+  expect(exposed).toEqual(expect.arrayContaining([
+    'retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-backend',
+  ]))
+})

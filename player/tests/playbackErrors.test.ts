@@ -21,10 +21,10 @@ describe('播放错误分类', () => {
     expect(classifyPlaybackError(mediaError(3))).toBe('source')
   })
 
-  it('源不支持或 403/404 归为版权受限', () => {
-    expect(classifyPlaybackError(mediaError(4))).toBe('copyright')
-    expect(classifyPlaybackError(new Error('HTTP 403'))).toBe('copyright')
-    expect(classifyPlaybackError(new Error('copyright restricted'))).toBe('copyright')
+  it('原生媒体错误和未确认的 HTTP 文本不归类为版权', () => {
+    expect(classifyPlaybackError(mediaError(4))).toBe('source')
+    expect(classifyPlaybackError(new Error('HTTP 404'))).toBe('source')
+    expect(classifyPlaybackError(new Error('HTTP 403'))).toBe('source')
   })
 })
 
@@ -57,18 +57,21 @@ describe('播放错误 HTTP 诊断', () => {
     vi.mocked(gateway.inspectGatewayHeaders).mockClear()
     const store = useAudioStore()
     const audio = document.createElement('audio')
-    audio.src = '/api/music/stream?id=diagnostic'
+    const streamUrl = '/api/music/stream?id=diagnostic'
     Object.defineProperty(audio, 'error', { configurable: true, value: { code: 4 } })
     const listeners = vi.spyOn(audio, 'addEventListener')
     store.audio.audio = audio
     // A local fixture bypasses failover, exercising the exact exhausted-source diagnosis path.
-    store.audio.currentSong = { id: 'diagnostic', name: 'Diagnostic', artist: 'Fixture', isLocal: true, url: audio.src } as Song
+    store.audio.currentSong = { id: 'diagnostic', name: 'Diagnostic', artist: 'Fixture', isLocal: true, url: streamUrl } as Song
     store.setupAudioEvents()
     const listener = listeners.mock.calls.find(([event]) => event === 'error')![1] as (event: Event) => Promise<void>
     const report = vi.spyOn(store, '_reportPlaybackError').mockImplementation(() => {})
     vi.spyOn(audio, 'pause').mockImplementation(() => {})
     vi.spyOn(audio, 'load').mockImplementation(() => {})
-    return { store, audio, report, gateway, i18n, diagnose: () => listener(new Event('error')) }
+    return { store, audio, report, gateway, i18n, diagnose: () => {
+      store._loadAudioSrc(streamUrl, true)
+      return listener(new Event('error'))
+    } }
   }
 
   const response = (status: number) => {
@@ -89,7 +92,7 @@ describe('播放错误 HTTP 诊断', () => {
       const res = response(status)
       fetchMock.mockResolvedValueOnce(res.value)
       await diagnose()
-      expect(report).toHaveBeenLastCalledWith(expect.any(Event), message)
+      expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ code: 4 }), message)
       expect(res.cancel).toHaveBeenCalledOnce()
       if (kind) expect(gateway.markStreamFailure).toHaveBeenLastCalledWith(kind, message)
     }
@@ -104,7 +107,7 @@ describe('播放错误 HTTP 诊断', () => {
     i18n.global.locale.value = locale
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(503).value))
     await diagnose()
-    expect(report).toHaveBeenLastCalledWith(expect.any(Event), message)
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ code: 4 }), message)
     expect(message).not.toContain('player.playbackError')
   })
 
@@ -123,7 +126,7 @@ describe('播放错误 HTTP 诊断', () => {
     expect(res.cancel).toHaveBeenCalledOnce()
   })
 
-  it('诊断挂起在5秒内取消并给出网络错误', async () => {
+  it('诊断挂起在2.5秒内取消并给出网络错误', async () => {
     const { diagnose, report } = await setup()
     vi.useFakeTimers()
     const controller = new AbortController()
@@ -135,10 +138,10 @@ describe('播放错误 HTTP 诊断', () => {
       init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
     })))
     const diagnosis = diagnose()
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(2500)
     await diagnosis
     expect(controller.signal.aborted).toBe(true)
-    expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: 'network fetch failed' }))
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ code: 4 }), expect.stringMatching(/network/i))
   })
 
   it('停止后的旧诊断网络异常不污染新代次', async () => {

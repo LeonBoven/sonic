@@ -508,9 +508,10 @@ export async function handleNexusSearchRequest(
     });
   }
 
-  const cacheIdentifier = `${computeContentPolicyEpoch(env)}:q=${query.toLowerCase()}:p=${page}:c=${count}`;
+  const { runtime, enableLocalEngine } = getSonicConfig(env);
+  const cacheIdentifier = `${enableLocalEngine ? 'with-engine' : runtime}:${computeContentPolicyEpoch(env)}:q=${query.toLowerCase()}:p=${page}:c=${count}`;
   if (!nocache) {
-    const hit = await getSonicCachedJson<any>('search-nexus-v5', cacheIdentifier, env);
+    const hit = await getSonicCachedJson<any>('search-nexus-v6', cacheIdentifier, env);
     if (hit?.value) {
       const body = { ...hit.value, meta: { ...hit.value.meta, cached: true, cacheLevel: hit.cacheLevel } };
       return jsonResponse(body, {
@@ -528,7 +529,7 @@ export async function handleNexusSearchRequest(
   try {
     const { searchNexus } = await import('./nexus-search');
     const result = await withSonicJsonSingleFlight(
-      `search-nexus-v5:${cacheIdentifier}:refresh=${nocache}:interactive=${interactive}`,
+      `search-nexus-v6:${cacheIdentifier}:refresh=${nocache}:interactive=${interactive}`,
       signal => searchNexus(query, { page, count, request: new Request(request, { signal }), nocache, interactive }, env),
       request.signal,
     );
@@ -538,7 +539,7 @@ export async function handleNexusSearchRequest(
 
     // If local engine was down AND CF fallback yielded 0 tracks, check stale cache before returning empty
     if (result.degraded && result.data.tracks.length === 0 && !nocache) {
-      const staleHit = await getSonicCachedJson<any>('search-nexus-v5', cacheIdentifier, env, { allowStale: true });
+      const staleHit = await getSonicCachedJson<any>('search-nexus-v6', cacheIdentifier, env, { allowStale: true });
       if (staleHit?.value) {
         const staleBody = {
           ...staleHit.value,
@@ -595,7 +596,7 @@ export async function handleNexusSearchRequest(
     };
 
     if (result.data.tracks.length > 0 && !nocache && !noStore) {
-      await putSonicCachedJson('search-nexus-v5', cacheIdentifier, response, 3600, 86400, env, waitUntil);
+      await putSonicCachedJson('search-nexus-v6', cacheIdentifier, response, 3600, 86400, env, waitUntil);
     }
 
     return jsonResponse(response, {

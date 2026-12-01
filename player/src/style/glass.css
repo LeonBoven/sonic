@@ -76,11 +76,11 @@
     );
     --glass-skeleton: light-dark(rgba(37, 99, 235, 0.06), rgba(147, 197, 253, 0.07));
 
-    /* ── 播放器歌词：封面背景上的固定深色衬底与前景 ── */
-    --glass-lyrics-scrim: rgba(4, 12, 24, 0.72);
-    --glass-lyrics-active: var(--glass-text-accent);
-    --glass-lyrics-inactive: color-mix(in srgb, var(--glass-text-accent) 68%, transparent);
-    --glass-lyrics-glow: color-mix(in srgb, var(--glass-text-accent) 40%, transparent);
+    /* ── 播放器歌词 ── */
+    --glass-lyrics-scrim: light-dark(rgba(244, 248, 255, 0.68), rgba(4, 12, 24, 0.72));
+    --glass-lyrics-active: var(--glass-text-contrast);
+    --glass-lyrics-inactive: color-mix(in srgb, var(--glass-lyrics-active) 72%, transparent);
+    --glass-lyrics-glow: color-mix(in srgb, var(--glass-lyrics-active) 22%, transparent);
 
     /* ── 强调色与流光 ── */
     --glass-accent-gradient: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);

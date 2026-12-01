@@ -77,3 +77,28 @@ test.describe('移动端响应式与可访问性', () => {
     expect(meta.viewport).toContain('width=device-width')
   })
 })
+
+for (const viewport of [{ width: 360, height: 800 }, { width: 390, height: 844 }]) {
+  test(`light guest player at ${viewport.width}×${viewport.height} has readable controls and an opaque drawer`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport)
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.route(url => url.pathname === '/api', route => route.fulfill({ json: { auth: { oauthEnabled: false } } }))
+    await page.goto('/#/search?q=sonic')
+    const row = page.getByTestId('search-song-results').getByTestId('song-row-9001')
+    await expect(row.getByTestId('song-source')).toHaveText('网易云')
+    await row.tap()
+    await expectPlaying(page)
+    await page.getByRole('button', { name: 'Now Playing', exact: true }).tap()
+    const drawer = page.getByRole('dialog', { name: /full-screen music player/i })
+    await expect(drawer).toBeVisible()
+    await expect(drawer).toHaveCSS('background-color', 'rgb(244, 248, 255)')
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1)
+    const close = drawer.getByRole('button', { name: /close player/i })
+    const box = await close.boundingBox()
+    expect(box?.height).toBeGreaterThanOrEqual(44)
+    expect(box?.width).toBeGreaterThanOrEqual(44)
+    await page.screenshot({ path: testInfo.outputPath('light-mobile-drawer.png'), animations: 'disabled' })
+    await close.tap()
+    await expect(drawer).toHaveCount(0)
+  })
+}
