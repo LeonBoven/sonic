@@ -321,7 +321,7 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
       env,
       {
         request, method: request.method as 'GET' | 'HEAD', signal: request.signal,
-        timeoutMs: streamMode === 'playback' ? 4000 : undefined,
+        timeoutMs: streamMode === 'playback' || streamMode === 'proxy' ? 4000 : undefined,
       },
     );
     if (!engineStream.ok || !engineStream.response) return null;
@@ -356,7 +356,8 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
   };
 
   if (canFallbackToLocalEngine && (
-    (streamMode === 'playback' && request.method === 'GET' && resolvedVia.startsWith('local-engine')) ||
+    (request.method === 'GET' && (streamMode === 'proxy' ||
+      (streamMode === 'playback' && resolvedVia.startsWith('local-engine')))) ||
     targetUrl.hostname.toLowerCase().endsWith('.kuwo.cn')
   )) {
     const enginePreferred = await tryLocalEngineStreamFallback();
@@ -581,9 +582,9 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
     if (resolvedTrackId) headers.set('X-Sonic-Resolved-Id', resolvedTrackId);
     if (resolvedTitle) headers.set('X-Sonic-Resolved-Title', encodeURIComponent(resolvedTitle));
     if (resolvedArtist) headers.set('X-Sonic-Resolved-Artist', encodeURIComponent(resolvedArtist));
-    headers.set(
+    headers.append(
       'Access-Control-Expose-Headers',
-      'Content-Range, Content-Length, Accept-Ranges, Content-Type, X-Sonic-Provider, X-Sonic-Via, X-Sonic-Stream-Trial, X-Sonic-Stream-Type, X-Sonic-Trial-Duration, X-Sonic-Degraded, X-Sonic-Circuit, X-Sonic-Resolved-Source, X-Sonic-Resolved-Id, X-Sonic-Resolved-Title, X-Sonic-Resolved-Artist',
+      'X-Sonic-Playback-Url, Content-Type, X-Sonic-Provider, X-Sonic-Via, X-Sonic-Stream-Trial, X-Sonic-Stream-Type, X-Sonic-Trial-Duration, X-Sonic-Degraded, X-Sonic-Circuit, X-Sonic-Resolved-Source, X-Sonic-Resolved-Id, X-Sonic-Resolved-Title, X-Sonic-Resolved-Artist',
     );
 
     // Resolve and validate every redirect before emitting a Location. If any hop was

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { getEventListeners } from 'node:events';
 import { createDecipheriv } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import type { AppEnv } from '../functions/_lib/types';
 import { toWebRequest } from '../server/request-adapter';
 import { createSonicServer, drainSonicServer, shutdownSonicServer, withRecommendStartupLock } from '../server/index';
 import { createServerRecommendStore } from '../server/recommend-sqlite';
@@ -28,6 +29,9 @@ import { handleNexusLyricsRequest } from '../functions/api/sonic/lyrics/nexus';
 import { handleNexusSearchRequest } from '../functions/_lib/sonic/route-helpers';
 import { onRequest as handleSonicForward } from '../functions/api/sonic/forward';
 import { onRequest as handleSmartSearch } from '../functions/api/sonic/search/smart';
+import { kuwoProvider } from '../functions/_lib/sonic/providers';
+import { kugouProvider } from '../functions/_lib/sonic/providers/kugou';
+import type { SonicSearchTrack } from '../functions/_lib/sonic/types';
 import { neteaseProvider } from '../functions/_lib/sonic/providers/netease';
 import { songSourceCandidates } from '../player/src/utils/audioUtils';
 
@@ -996,5 +1000,76 @@ describe('backend beta readiness, drain and maintenance', () => {
     const port = await listen(upstream);
     const response = await fetchWithRuntimeBudget(`http://127.0.0.1:${port}/slow`, {}, { timeoutMs: 1000, firstByteTimeoutMs: 300, bodyIdleTimeoutMs: 30 });
     await expect(response.text()).rejects.toMatchObject({ name: 'TimeoutError', message: 'Upstream body idle timeout' });
+  });
+});
+
+describe('guest search source ordering', () => {
+  const query = 'Firetest fixture recording';
+  const edge: AppEnv = {
+    SONIC_ENV: 'test', SONIC_ENABLE_QQ: '0', SONIC_ENABLE_GDSTUDIO: '0',
+    SONIC_ENABLE_NETEASE: '1', SONIC_ENABLE_KUWO: '1', SONIC_ENABLE_KUGOU: '1',
+    SONIC_NCM_API_URL: 'http://localhost:3001',
+  };
+  const providerTrack = (platform: string, id: string): SonicSearchTrack => ({
+    id, title: query, name: query, artist: 'Fixture artist', album: 'Fixture album', duration: 190,
+    cover: '', coverUrl: '', platform, platformId: id, sources: [{ platform, platformId: id }],
+  });
+
+  it.each([
+    ['Nexus', handleNexusSearchRequest],
+    ['Smart', (request: Request, env: AppEnv) => handleSmartSearch({ request, env })],
+  ] as const)('%s keeps original Engine ordering and maps the Cloudflare primary to the right ID without media probes', async (_name, requestSearch) => {
+    const kuwo = vi.spyOn(kuwoProvider, 'search').mockResolvedValue([providerTrack('kuwo', '12345')]);
+    const kugou = vi.spyOn(kugouProvider, 'search').mockResolvedValue([providerTrack('kugou', 'hash456')]);
+    const native = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('https://engine.example.com/')) return new Response(null, { status: 503 });
+      expect(String(input)).toContain('/cloudsearch?');
+      return Response.json({ result: { songs: [
+        { id: 2001, name: query, ar: [{ name: 'Fixture artist' }], al: { name: 'Fixture album' }, dt: 190000, fee: 1 },
+      ] } });
+    });
+    vi.stubGlobal('fetch', native);
+    const asRequest = () => new Request(`https://sonic.test/api/sonic/search/nexus?q=${encodeURIComponent(query)}&nocache=1`);
+    try {
+      const cf = (await (await requestSearch(asRequest(), edge)).json()).data.tracks.find((track: SonicSearchTrack) => track.title === query);
+      expect(cf).toMatchObject({ platform: 'kuwo', source: 'kuwo', platformId: '12345' });
+      expect(cf.sources[0]).toMatchObject({ platform: 'kuwo', platformId: '12345' });
+      expect(cf.streamUrl).toMatch(/id=12345&source=kuwo/);
+      expect(cf.streamType).toBeUndefined();
+      expect(cf.mediaMetadataVerified).toBe(false);
+      expect(native).toHaveBeenCalledOnce();
+      expect(kuwo).toHaveBeenCalledOnce();
+      expect(kugou).toHaveBeenCalledOnce();
+
+      const withEngine = (await (await requestSearch(asRequest(), { ...edge, ...engineEnv })).json()).data.tracks.find((track: SonicSearchTrack) => track.title === query);
+      expect(withEngine).toMatchObject({ platform: 'netease', source: 'netease', platformId: '2001' });
+      expect(withEngine.sources[0]).toMatchObject({ platform: 'netease', platformId: '2001' });
+      expect(withEngine.streamUrl).toMatch(/id=2001&source=netease/);
+      expect(native.mock.calls.every(([url]) => /\/cloudsearch\?|https:\/\/engine\.example\.com\//.test(String(url)))).toBe(true);
+    } finally {
+      kuwo.mockRestore();
+      kugou.mockRestore();
+    }
+  });
+
+  it('preserves provider free and unavailable assertions without promoting fee-only tracks to verified audio', async () => {
+    const kugou = vi.spyOn(kugouProvider, 'search').mockResolvedValue([providerTrack('kugou', 'hash456')]);
+    const fetchMock = vi.fn(async () => Response.json({ result: { songs: [
+      { id: 2010, name: query, ar: [{ name: 'Fixture artist' }], al: { name: 'Fixture album' }, dt: 190000, fee: 8 },
+      { id: 2011, name: query + ' restricted', ar: [{ name: 'Fixture artist' }], dt: 190000, privilege: { fee: 0, st: -200 } },
+    ] } }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const request = new Request(`https://sonic.test/api/sonic/search/nexus?q=${encodeURIComponent(query)}&nocache=1`);
+      const tracks: SonicSearchTrack[] = (await (await handleNexusSearchRequest(request, { ...edge, SONIC_ENABLE_KUWO: '0' })).json()).data.tracks;
+      const free = tracks.find(track => track.platformId === '2010');
+      expect(free?.sources[0]).toMatchObject({ platform: 'netease', platformId: '2010', availability: 'free' });
+      expect(free?.streamType).toBeUndefined();
+      expect(free?.mediaMetadataVerified).not.toBe(true);
+      expect(tracks.find(track => track.platformId === '2011')?.streamType).toBe('unavailable');
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally {
+      kugou.mockRestore();
+    }
   });
 });

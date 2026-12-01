@@ -25,7 +25,7 @@ import {
 } from '../../../_lib/sonic/recommend';
 
 // v1 could contain partial provider results, even from a no-store Engine response.
-const SMART_SEARCH_CACHE = 'search-smart-v3';
+const SMART_SEARCH_CACHE = 'search-smart-v4';
 
 export async function onRequest({
   request,
@@ -111,7 +111,7 @@ export async function onRequest({
 
   const personalize = url.searchParams.get('personalize') !== '0';
   const skipLiveUpstream = url.searchParams.get('localOnly') === '1';
-  const cacheIdentifier = `${computeContentPolicyEpoch(env)}:q=${query.toLowerCase()}:p=${page}:c=${count}:l=${skipLiveUpstream ? 1 : 0}:z=${personalize ? 1 : 0}`;
+  const cacheIdentifier = `${config.enableLocalEngine ? 'with-engine' : config.runtime}:${computeContentPolicyEpoch(env)}:q=${query.toLowerCase()}:p=${page}:c=${count}:l=${skipLiveUpstream ? 1 : 0}:z=${personalize ? 1 : 0}`;
   if (allowSharedCache && !nocache) {
     const hit = await getSonicCachedJson<any>(SMART_SEARCH_CACHE, cacheIdentifier, env);
     if (hit?.value) {

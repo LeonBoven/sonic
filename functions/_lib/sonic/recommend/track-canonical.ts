@@ -123,6 +123,7 @@ export function toCanonicalTrack(
           platformId: String(s.platformId),
           duration: s.duration ?? (duration || undefined),
           quality: s.quality,
+          ...(s.availability === 'free' || s.availability === 'unavailable' ? { availability: s.availability } : {}),
         }))
     : [];
 

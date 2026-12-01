@@ -172,7 +172,7 @@ onMounted(() => {
         </div>
 
         <!-- EpoMail 统一账户管理卡片 -->
-        <div class="glass-card space-y-5 rounded-2xl p-5">
+        <div v-if="authStore.oauthEnabled" data-testid="settings-account" class="glass-card space-y-5 rounded-2xl p-5">
           <div class="flex items-center justify-between border-b border-glass pb-4">
             <div class="flex items-center gap-3">
               <div

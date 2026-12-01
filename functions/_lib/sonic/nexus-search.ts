@@ -23,6 +23,7 @@ import { createRuntimeAbortBudget, UPSTREAM_TIMEOUT } from './request-budget';
 import { redactSensitiveString } from './observability';
 import { deterministicHash16 } from './recommend/track-canonical';
 import { classifyTrackEdition, extractCleanBaseTitle } from './recommend/text-norm';
+import { preferEdgeSearchSource } from './search-source-preference';
 import { restrictsSearchCaching } from './search-cache-policy';
 
 export interface NexusSearchResult {
@@ -309,6 +310,11 @@ async function searchNexusWithinBudget(
 
     const origPlat = track.platform || track.source || 'netease';
     const canonicalId = track.platformId || track.id;
+    const source = track.sources?.find(item => item.platform === origPlat && item.platformId === canonicalId);
+    const candidate: SonicSearchSource = { platform: origPlat, platformId: canonicalId, duration: track.duration };
+    if (source?.availability) candidate.availability = source.availability;
+    if (track.streamType === 'unavailable') candidate.availability = 'unavailable';
+    const streamType = track.streamType === 'full' && !track.mediaMetadataVerified ? undefined : track.streamType;
     const qParams = `id=${encodeURIComponent(canonicalId)}&source=${encodeURIComponent(origPlat)}&title=${encodeURIComponent(track.title || '')}&artist=${encodeURIComponent(track.artist || '')}`;
 
     if (existingCluster) {
@@ -327,6 +333,8 @@ async function searchNexusWithinBudget(
       // If incoming track is from NetEase and current is not, use NetEase ID internally for highest stream compatibility
       const preferIncoming = origPlat === 'netease' && existing.sources[0]?.platform !== 'netease';
       if (preferIncoming) {
+        existing.platform = origPlat;
+        existing.source = origPlat;
         existing.platformId = track.platformId;
         existing.id = track.platformId;
         existing.urlId = track.platformId;
@@ -334,7 +342,7 @@ async function searchNexusWithinBudget(
         existing.streamUrl = `/api/music/stream?${qParams}`;
         existing.mediaMetadataVerified = track.mediaMetadataVerified;
         existing.qualityBadge = track.mediaMetadataVerified ? track.qualityBadge : undefined;
-        existing.streamType = track.mediaMetadataVerified ? track.streamType : undefined;
+        existing.streamType = streamType;
         if (track.picId) existing.picId = track.picId;
       }
 
@@ -357,9 +365,8 @@ async function searchNexusWithinBudget(
 
       // Record per-platform source IDs for cross-provider lyric/stream resolution
       if (!existing.sources.some(s => s.platform === origPlat && s.platformId === canonicalId)) {
-        const source = { platform: origPlat, platformId: canonicalId, duration: track.duration };
-        if (preferIncoming) existing.sources.unshift(source);
-        else existing.sources.push(source);
+        if (preferIncoming) existing.sources.unshift(candidate);
+        else existing.sources.push(candidate);
       }
     } else {
       const cleanCover = track.cover ? track.cover.replace('{size}', '400').replace('http://', 'https://') : '';
@@ -378,22 +385,17 @@ async function searchNexusWithinBudget(
         cover: finalCover,
         coverUrl: finalCover,
         artistPic: cleanArtistPic || finalCover,
-        platform: isSinglePlatform ? origPlat : 'sonic',
+        platform: origPlat,
         platformId: canonicalId,
         qualities: requestOptions(origPlat, qParams),
-        ...(track.mediaMetadataVerified ? { mediaMetadataVerified: true, qualityBadge: track.qualityBadge, streamType: track.streamType } : {}),
+        ...(track.mediaMetadataVerified ? { mediaMetadataVerified: true, qualityBadge: track.qualityBadge } : {}),
+        streamType,
         streamUrl: `/api/music/stream?${qParams}`,
-        sources: [
-          {
-            platform: origPlat,
-            platformId: canonicalId,
-            duration: track.duration,
-          },
-        ],
+        sources: [candidate],
         picId: track.picId,
         lyricId: track.lyricId || canonicalId,
         urlId: track.urlId || canonicalId,
-        source: 'sonic',
+        source: origPlat,
       };
 
       trackClusters.push({
@@ -466,7 +468,12 @@ async function searchNexusWithinBudget(
   // Sort descending by calculated weight score
   scoredTracks.sort((a, b) => b.score - a.score);
 
-  const finalTracks = scoredTracks.map((item) => item.track);
+  const finalTracks = scoredTracks.map(({ track }) => {
+    if (track.streamType === 'unavailable' && track.sources.some(source => source.availability !== 'unavailable')) {
+      track.streamType = undefined;
+    }
+    return track;
+  });
   const allProvidersFailed = attempts.length > 0 && attempts.every((attempt) => !attempt.ok);
   if (allProvidersFailed && finalTracks.length === 0) {
     degraded = true;
@@ -495,7 +502,7 @@ async function searchNexusWithinBudget(
       total: finalTracks.length,
       totalKnown: false,
       hasMore,
-      tracks: finalTracks,
+      tracks: finalTracks.map(track => preferEdgeSearchSource(track, config)),
     },
     attempts,
     degraded: finalTracks.length === 0 && degraded,

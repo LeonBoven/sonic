@@ -9,7 +9,7 @@ export function corsHeaders(extra?: HeadersInit): Headers {
     'Access-Control-Allow-Headers',
     'Content-Type, Authorization, X-Sonic-Key, X-CFSolara-Key, X-Api-Key, X-Sonic-Anon-Id, X-Sonic-Personalization, X-Sonic-Context, Range',
   );
-  headers.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, X-Sonic-Release, X-RateLimit-Backend, X-RateLimit-Degraded');
+  headers.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges, X-Sonic-Release, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-RateLimit-Backend, X-RateLimit-Degraded');
   // API payloads are JSON/text only; never let a browser treat one as an active document.
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");

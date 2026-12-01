@@ -29,6 +29,7 @@ useDialogA11y({ isOpen: open, containerRef: dialogRef, onClose: close })
 async function save() {
   if (busy.value) return
   if (target.value !== 'ecs' && !auth.verifiedAccountId) {
+    if (!auth.oauthEnabled) return
     auth.login()
     return
   }
@@ -56,9 +57,11 @@ async function save() {
           {{ t('downloads.ecsFormat') }}
           <select data-testid="download-export-format" v-model="target" :disabled="busy" class="min-h-11 rounded-lg border border-glass bg-[var(--glass-bg-overlay)] px-3 text-primary">
             <option value="ecs">ECS (.ecs)</option>
-            <option value="original">{{ t('downloads.ecsOriginal') }}</option>
-            <option v-if="item.ecsTier !== 3" value="high">{{ t('downloads.ecsHigh') }}</option>
-            <option value="standard">{{ t('downloads.ecsStandard') }}</option>
+            <template v-if="auth.oauthEnabled">
+              <option value="original">{{ t('downloads.ecsOriginal') }}</option>
+              <option v-if="item.ecsTier !== 3" value="high">{{ t('downloads.ecsHigh') }}</option>
+              <option value="standard">{{ t('downloads.ecsStandard') }}</option>
+            </template>
           </select>
         </label>
         <p v-if="error" role="alert" class="text-sm text-red-500">{{ error }}</p>

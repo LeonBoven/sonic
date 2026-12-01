@@ -3,9 +3,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAuthStore } from '@/stores/modules/auth'
 
 const mock = vi.hoisted(() => ({
-  httpGet: vi.fn(), httpPost: vi.fn(), activateAccount: vi.fn(), deactivateAccount: vi.fn(),
+  httpGet: vi.fn(), capability: vi.fn(), httpPost: vi.fn(), activateAccount: vi.fn(), deactivateAccount: vi.fn(),
 }))
-vi.mock('@/utils/http', () => ({ httpGet: mock.httpGet, httpPost: mock.httpPost }))
+vi.mock('@/utils/http', () => ({ httpGet: (path: string) => path === '' ? mock.capability() : mock.httpGet(path), httpPost: mock.httpPost }))
 vi.mock('@/stores/modules/library', () => ({ useLibraryStore: () => mock }))
 
 const user = { id: 'account-a', email: 'a@example.test', name: 'A' }
@@ -18,6 +18,7 @@ function delayedVerification() {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  mock.capability.mockResolvedValue({ auth: { oauthEnabled: true } })
   setActivePinia(createPinia())
 })
 
@@ -28,6 +29,7 @@ it('ignores an earlier account response during and after confirmed logout', asyn
   mock.httpPost.mockReturnValueOnce(signOut.promise)
   const auth = useAuthStore()
   const checking = auth.checkAuth(true)
+  await vi.waitFor(() => expect(mock.httpGet).toHaveBeenCalledOnce())
   const logout = auth.logout()
   expect(await auth.checkAuth(true)).toBeNull()
   expect(mock.httpGet).toHaveBeenCalledTimes(1)
@@ -55,13 +57,36 @@ it.each(['network error', 'unconfirmed response'])('keeps the verified account a
   expect(mock.deactivateAccount).not.toHaveBeenCalled()
 })
 
-it('keeps the newer verified account when overlapping checks finish out of order', async () => {
+it('shares a single capability request and user verification across concurrent checks', async () => {
+  const verification = delayedVerification()
+  mock.httpGet.mockReturnValueOnce(verification.promise)
+  const auth = useAuthStore()
+  const checking = [auth.checkAuth(), auth.checkAuth(true), auth.checkAuth()]
+  await vi.waitFor(() => expect(mock.httpGet).toHaveBeenCalledOnce())
+  expect(mock.capability).toHaveBeenCalledOnce()
+  verification.finish({ ok: true, user })
+  expect(await Promise.all(checking)).toEqual(Array.from({ length: 3 }, () => user))
+  expect(auth.oauthEnabled).toBe(true)
+  expect(auth.isLoading).toBe(false)
+})
+
+it.each([{ auth: { oauthEnabled: false } }, {}])('skips auth/user when OAuth is not explicitly enabled', async (capability) => {
+  mock.capability.mockResolvedValue(capability)
+  const auth = useAuthStore()
+  expect(await Promise.all([auth.checkAuth(), auth.checkAuth(true)])).toEqual([null, null])
+  expect(mock.capability).toHaveBeenCalledOnce()
+  expect(mock.httpGet).not.toHaveBeenCalled()
+  expect(auth.oauthEnabled).toBe(false)
+})
+
+it('allows a new shared session to supersede an in-flight user check', async () => {
   const earlier = delayedVerification()
   const nextUser = { id: 'account-b', email: 'b@example.test', name: 'B' }
   mock.httpGet.mockReturnValueOnce(earlier.promise).mockResolvedValueOnce({ ok: true, user: nextUser })
   const auth = useAuthStore()
   const checking = auth.checkAuth(true)
-  expect(await auth.checkAuth(true)).toMatchObject(nextUser)
+  await vi.waitFor(() => expect(mock.httpGet).toHaveBeenCalledOnce())
+  await auth.refreshChangedSession()
   earlier.finish({ ok: true, user })
   expect(await checking).toBeNull()
   expect(auth.verifiedAccountId).toBe(nextUser.id)

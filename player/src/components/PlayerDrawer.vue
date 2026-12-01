@@ -569,7 +569,7 @@ onUnmounted(() => {
     aria-modal="true"
     :aria-label="t('player.fullPlayerAria')"
     tabindex="-1"
-    class="bg-overlay/95 absolute inset-0 z-50 flex outline-none"
+    class="absolute inset-0 z-50 isolate flex bg-[var(--glass-bg-solid)] outline-none"
   >
     <div v-show="useCoverBg" class="absolute inset-0 -z-10 overflow-hidden">
       <div ref="bgARef" class="bg-layer absolute inset-0 opacity-0" :style="bgAStyle"></div>
@@ -1003,7 +1003,7 @@ onUnmounted(() => {
         ref="lyricsContainerRef"
         data-testid="lyrics-container"
         class="lyrics-container relative h-full flex-1 overflow-hidden"
-        :class="{ 'cursor-grabbing': lyricsDragging, 'cursor-grab': !lyricsDragging }"
+        :class="{ 'lyrics-with-lines': activeSingleLyrics.length > 0, 'cursor-grabbing': lyricsDragging, 'cursor-grab': !lyricsDragging }"
       >
         <div
           ref="lyricsRef"
@@ -1111,7 +1111,7 @@ onUnmounted(() => {
 
 /* 暗角效果 */
 .vignette {
-  background: radial-gradient(ellipse at center, transparent 50%, rgba(0, 0, 0, 0.45) 100%);
+  background: radial-gradient(ellipse at center, transparent 50%, var(--glass-bg-mask) 100%);
 }
 
 .glass-toolbar {
@@ -1169,7 +1169,6 @@ onUnmounted(() => {
 .lyrics-container {
   --lyric-word-active: var(--glass-lyrics-active);
   --lyric-word-inactive: var(--glass-lyrics-inactive);
-  background: var(--glass-lyrics-scrim);
   color: var(--glass-lyrics-inactive);
   mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
   -webkit-mask-image: linear-gradient(
@@ -1179,6 +1178,10 @@ onUnmounted(() => {
     black 88%,
     transparent 100%
   );
+}
+
+.lyrics-with-lines {
+  background: var(--glass-lyrics-scrim);
 }
 
 /* 逐字卡拉OK平滑渐变填充核心技术 (60fps Progressive Syllable Wipe) */

@@ -6,6 +6,8 @@ import { readableCatalog } from './catalog-policy';
 import type { AppEnv } from '../../types';
 import type { SonicAttempt } from '../types';
 import type { CircuitState } from '../local-engine';
+import { getSonicConfig } from '../config';
+import { preferEdgeSearchSource } from '../search-source-preference';
 import { searchNexus } from '../nexus-search';
 import { hasSearchTimeout } from '../search-cache-policy';
 import type {
@@ -501,8 +503,13 @@ export async function executeSmartSearch(
   const offset = (page - 1) * count;
   const sliced = ranked.slice(offset, offset + count);
 
+  const config = getSonicConfig(env);
   const outputTracks = sliced.map(({ canonical, totalScore, reasons }) => ({
-    ...canonicalToSonicTrack(canonical),
+    ...preferEdgeSearchSource({
+      ...canonicalToSonicTrack(canonical),
+      platform: canonical.provider,
+      source: canonical.provider,
+    }, config),
     canonicalTrackId: canonical.canonicalTrackId,
     edition: canonical.edition,
     language: canonical.language,

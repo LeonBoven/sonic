@@ -10,6 +10,7 @@ import { formatCoverUrl } from '@/utils/imageUrl'
 import { useDownloadStore } from '@/stores/modules/download'
 import { useLibraryStore } from '@/stores/modules/library'
 import { prefersReducedMotion } from '@/utils/motion'
+import { songSourceLabel } from '@/utils/audioUtils'
 import { songIdentityKey } from '@/utils/songIdentity'
 
 interface Props {
@@ -356,6 +357,11 @@ const getQualityBadgeInfo = (song: Song) => {
                     {{ song.name }}
                   </h3>
                   <!-- 试听标记徽章 (当曲目为试听切片时透明展示) -->
+                  <span
+                    v-if="songSourceLabel(song)"
+                    data-testid="song-source"
+                    class="shrink-0 whitespace-nowrap rounded-full border border-glass bg-button-glass px-1.5 py-0.5 text-[11px] leading-none text-primary/75"
+                  >{{ songSourceLabel(song) }}</span>
                   <span
                     v-if="song.streamType === 'trial'"
                     :title="$t('player.trialTooltip')"

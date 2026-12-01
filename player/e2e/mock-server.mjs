@@ -159,6 +159,8 @@ async function handleApi(req, res, url) {
   const p = url.pathname
   const q = url.searchParams
 
+  if (p === '/api') return sendJson(res, { brand: 'Sonic', auth: { oauthEnabled: true } })
+
   if (process.env.E2E_ACCESS_MODE === 'invite' && (p === '/api/access/session' || p === '/api/access/status')) {
     return sendJson(res, { brand: 'Sonic', ok: false, access: false, mode: 'invite', error: { code: 'ACCESS_REQUIRED' } }, 401)
   }
@@ -685,7 +687,7 @@ function serveStatic(req, res, url) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${HOST}:${PORT}`)
-    if (url.pathname.startsWith('/api/')) {
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       await handleApi(req, res, url)
       return
     }

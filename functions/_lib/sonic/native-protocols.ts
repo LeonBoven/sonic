@@ -179,6 +179,10 @@ export async function fetchNeteaseRegionalTopSongs(areaId: number, env?: AppEnv,
 
 function mapNeteaseSongToSonicTrack(item: any): SonicSearchTrack {
   const platformId = String(item.id || '');
+  const fee = item.privilege?.fee ?? item.fee;
+  const availability = typeof item.privilege?.st === 'number' && item.privilege.st < 0
+    ? 'unavailable'
+    : fee === 0 || fee === 8 ? 'free' : undefined;
   const rawDt = item.dt ?? item.duration ?? 0;
   const durationSec = typeof rawDt === 'number' ? (rawDt > 1000 ? Math.round(rawDt / 1000) : Math.round(rawDt)) : 0;
   const artistsArr = item.ar || item.artists || [];
@@ -213,6 +217,7 @@ function mapNeteaseSongToSonicTrack(item: any): SonicSearchTrack {
         platform: 'netease',
         platformId,
         duration: durationSec,
+        availability,
       },
     ],
     picId,

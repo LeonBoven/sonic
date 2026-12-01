@@ -145,6 +145,8 @@ export interface SonicQueryParams {
 export interface SonicSearchSource {
   platform: string;
   platformId: string;
+  /** Provider catalog metadata. Does not attest to a playable media response. */
+  availability?: 'free' | 'unavailable';
   duration?: number;
   quality?: string;
   url?: string;
