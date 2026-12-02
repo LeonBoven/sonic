@@ -2,7 +2,7 @@
 // Enforces Staging access control & anti-indexing headers, records route latency / 5xx metrics,
 // attaches release traceability header, and redacts any unhandled exception logs.
 
-import { handleOptions, jsonResponse } from './_lib/http';
+import { handleOptions, jsonResponse, preventSharedCaching } from './_lib/http';
 import {
   getReleaseMetadata,
   getReleaseReadiness,
@@ -10,7 +10,7 @@ import {
   redactSensitiveString,
 } from './_lib/sonic/observability';
 import { checkStagingAccessGate, canonicalPolicyPath } from './_lib/sonic/security';
-import { getAccessMode, requireAccess } from './_lib/sonic/access';
+import { getAccessMode, requireAccess, requiresPrivateAccessCache } from './_lib/sonic/access';
 import { getContentPolicyReadiness, isCatalogReadPath } from './_lib/sonic/licensing';
 import type { AppEnv } from './_lib/types';
 
@@ -26,8 +26,7 @@ export async function onRequest(context: {
   const pathname = url.pathname || '/';
   const policyPath = canonicalPolicyPath(request);
   const inviteMode = getAccessMode(env) === 'invite';
-  const noSharedCache = isCatalogReadPath(policyPath) || (inviteMode && (policyPath === '/api' || policyPath.startsWith('/api/') ||
-    policyPath === '/proxy' || policyPath === '/palette'));
+  const noSharedCache = isCatalogReadPath(policyPath) || requiresPrivateAccessCache(request, env);
   const release = getReleaseMetadata(env);
   const isStaging =
     release.environment === 'staging' ||
@@ -50,12 +49,7 @@ export async function onRequest(context: {
     if (needRelease) {
       headers.set('X-Sonic-Release', releaseId);
     }
-    if (noSharedCache) {
-      // Revocation is enforced at Pages. A cached protected response must not bypass it.
-      for (const name of ['Cache-Control', 'CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control']) {
-        headers.set(name, 'private, no-store');
-      }
-    }
+    if (noSharedCache) preventSharedCaching(headers);
     return new Response(resp.body, {
       status: resp.status,
       statusText: resp.statusText,

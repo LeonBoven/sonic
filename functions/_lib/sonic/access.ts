@@ -3,12 +3,21 @@
 
 import { base64UrlDecode, base64UrlEncode, readCookie, shouldUseSecureCookie } from '../auth';
 import { jsonResponse } from '../http';
-import { hasValidEngineSecret, canonicalPolicyPath, timingSafeEqualStr } from './security';
+import { hasValidEngineSecret, canonicalPolicyPath, requiresEngineAuth, timingSafeEqualStr } from './security';
 import { isCloudflarePages, isProductionDeployment } from './environment';
 import { sha256Hex } from './crypto';
 import { isEnvEnabled } from './config';
 import { createDurableAccessRepository } from './access-do';
 import type { AppEnv } from '../types';
+
+/** Shared caches must not bypass a gateway credential or a revocable invitation. */
+export function requiresPrivateAccessCache(request: Request, env?: AppEnv): boolean {
+  if (String(env?.SONIC_STAGING_ACCESS_TOKEN || '').trim()) return true;
+  if (requiresEngineAuth(request, env)) return true;
+  const path = canonicalPolicyPath(request);
+  const apiRoute = path === '/api' || path.startsWith('/api/') || path === '/proxy' || path === '/palette';
+  return apiRoute && (getAccessMode(env) === 'invite' || isEnvEnabled(env?.SONIC_REQUIRE_AUTH, false));
+}
 
 export const SONIC_ACCESS_COOKIE = 'sonic_access';
 // __Host- prefix (audit P1-6): the prefixed name is written on secure origins and

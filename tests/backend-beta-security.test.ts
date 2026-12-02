@@ -1,3 +1,4 @@
+import { onRequest as middleware } from '../functions/_middleware';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppEnv } from '../functions/_lib/types';
 import { getSonicConfig } from '../functions/_lib/sonic/config';
@@ -407,5 +408,37 @@ describe('public beta: synthetic source production gate', () => {
     const r = await testAudio({ request: request('/api/sonic/test-audio?id=syn-440hz', { headers: { Range: 'bytes=0-43' } }), env });
     expect(r.status).toBe(206);
     expect(new TextDecoder().decode(new Uint8Array(await r.arrayBuffer()).slice(0, 4))).toBe('RIFF');
+  });
+});
+
+describe('protected gateway responses never enter shared HTTP caches', () => {
+  const lockedRoutes = [
+    ['/api/music/stream', { SONIC_REQUIRE_AUTH: '1' }],
+    ['/api/music/cover', { SONIC_ACCESS_MODE: 'invite' }],
+    ['/api/sonic/engine/health', {}],
+    ['/proxy', { SONIC_REQUIRE_ENGINE_AUTH: '1' }],
+  ] as const;
+  for (const [path, env] of lockedRoutes) {
+    it(`forces private response headers on ${path} (${JSON.stringify(env)})`, async () => {
+      const response = await middleware({
+        request: new Request(`https://sonic.test${path}`, { headers: { 'X-Sonic-Engine-Key': 'unit-test-access-key-of-32-bytes-valid' } }),
+        env: { SONIC_ENV: 'test', SONIC_ENGINE_SECRET: 'unit-test-access-key-of-32-bytes-valid', ...env },
+        next: async () => new Response('public-looking data', { headers: { 'Cache-Control': 'public, max-age=600' } }),
+      });
+      expect(response.status).toBe(200);
+      for (const header of ['cache-control', 'cdn-cache-control', 'cloudflare-cdn-cache-control'])
+        expect(response.headers.get(header)).toBe('private, no-store');
+      await response.arrayBuffer();
+    });
+  }
+
+  it('does not change cache policy on an open unsigned stream', async () => {
+    const response = await middleware({
+      request: new Request('https://sonic.test/api/music/stream'),
+      env: { SONIC_ENV: 'test', SONIC_ACCESS_MODE: 'open' },
+      next: async () => new Response('public media', { headers: { 'Cache-Control': 'public, max-age=600' } }),
+    });
+    expect(response.headers.get('cache-control')).toBe('public, max-age=600');
+    await response.arrayBuffer();
   });
 });

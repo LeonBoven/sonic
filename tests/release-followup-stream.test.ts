@@ -72,6 +72,24 @@ describe('release follow-up scoped stream cache retry', () => {
     expect(result.headers.get('Access-Control-Expose-Headers')).toContain('X-Sonic-Playback-Url')
   })
 
+  it('does not advertise a direct URL when a playback HEAD is served by the Engine', async () => {
+    const directUrl = 'https://m701.music.126.net/engine-only.mp3';
+    engineMock.mockResolvedValue(engineSuccess(info('track', {
+      resolvedSource: 'netease', resolvedId: '1001', completenessEvidence: 'provider',
+    })));
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { headers: {
+        'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes',
+        'X-Sonic-Playback-Url': directUrl, 'Cache-Control': 'private, no-store',
+      } }));
+    const response = await stream({ request: request('&mode=playback', { method: 'HEAD' }), env });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('X-Sonic-Via')).toBe('local-engine-stream-fallback');
+    expect(response.headers.get('X-Sonic-Playback-Url')).toBeNull();
+    expect(response.headers.get('Accept-Ranges')).toBe('bytes');
+  });
+
   it.each([[503, 'STREAM_UNAVAILABLE_DEGRADED'], [429, 'UPSTREAM_RATE_LIMITED']])(
     'classifies a temporary native resolver HTTP %i failure', async (status, code) => {
       vi.mocked(fetch).mockImplementation(async () => new Response(null, { status }))

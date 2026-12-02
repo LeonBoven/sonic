@@ -235,9 +235,8 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
           );
           if (engineStream.ok && engineStream.response) {
             const outHeaders = new Headers(engineStream.response.headers);
-    // The Engine checks CORS for its own origin. Only this gateway can approve
-    // a direct URL for the origin that hosts the browser player.
-    outHeaders.delete('X-Sonic-Playback-Url');
+            // Only the gateway that hosts the player can approve a browser CDN URL.
+            outHeaders.delete('X-Sonic-Playback-Url');
             outHeaders.set('X-Sonic-Provider', 'local-synthetic');
             outHeaders.set('X-Sonic-Via', 'local-engine');
             if (engineStream.response.status === 206) recordStreamMetric('proxied_206');
@@ -335,6 +334,8 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
       return null;
     }
     const outHeaders = new Headers(engineStream.response.headers);
+    // An Engine HEAD only verifies CORS for the Engine's own origin.
+    outHeaders.delete('X-Sonic-Playback-Url');
     if (outHeaders.get('X-Sonic-Stream-Type') === 'full' &&
         !['provider', 'generated'].includes(outHeaders.get('X-Sonic-Completeness-Evidence') || '')) {
       outHeaders.delete('X-Sonic-Stream-Type');

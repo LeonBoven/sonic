@@ -23,9 +23,10 @@ import {
   recordHttpRequestMetric,
   redactSensitiveString,
 } from '../functions/_lib/sonic/observability';
-import { handleOptions } from '../functions/_lib/http';
+import { handleOptions, preventSharedCaching } from '../functions/_lib/http';
+import { ENGINE_CATALOG_CACHE_HEADER } from '../functions/_lib/sonic/local-engine';
 import { checkEngineIdentityAccess } from '../functions/_lib/sonic/engine-identity';
-import { getAccessMode, requireAccess } from '../functions/_lib/sonic/access';
+import { getAccessMode, requireAccess, requiresPrivateAccessCache } from '../functions/_lib/sonic/access';
 import { computeContentPolicyEpoch, getContentPolicyReadiness, isCatalogReadPath } from '../functions/_lib/sonic/licensing';
 import { toWebRequest, abortWebRequest } from './request-adapter';
 
@@ -574,16 +575,30 @@ export function createSonicServer(staticRoot = path.resolve(process.cwd(), 'dist
         }), { status: 503, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '5', Connection: 'close' } }), webReq.method === 'HEAD');
         return;
       }
+      const protectCache = requiresPrivateAccessCache(webReq, env);
+      const scopedResponse = (response: Response) => {
+        if (!protectCache) return response;
+        const headers = new Headers(response.headers);
+        preventSharedCaching(headers);
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      };
       const apiResp = await dispatchFunctionRoute(webReq, env);
       if (apiResp) {
-        if (isCatalogReadPath(pathname)) res.setHeader('X-Sonic-Catalog-Policy', computeContentPolicyEpoch(env));
-        await sendWebResponse(res, apiResp, webReq.method === 'HEAD', classifyRouteGroup(pathname) === 'stream');
+        if (isCatalogReadPath(pathname)) {
+          res.setHeader('X-Sonic-Catalog-Policy', computeContentPolicyEpoch(env));
+          // HTTP clients must not share keyed responses. The trusted Pages peer
+          // can still apply the catalog's data cache policy to public results.
+          if (protectCache && apiResp.ok) {
+            res.setHeader(ENGINE_CATALOG_CACHE_HEADER, apiResp.headers.get('Cache-Control') || 'no-store');
+          }
+        }
+        await sendWebResponse(res, scopedResponse(apiResp), webReq.method === 'HEAD', classifyRouteGroup(pathname) === 'stream');
         return;
       }
 
       const url = new URL(webReq.url);
       const staticResp = await serveStaticAsset(staticRoot, url.pathname, webReq.method === 'HEAD');
-      await sendWebResponse(res, staticResp, webReq.method === 'HEAD');
+      await sendWebResponse(res, scopedResponse(staticResp), webReq.method === 'HEAD');
     } catch (err: any) {
       if (res.destroyed) return;
       console.error(

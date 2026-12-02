@@ -11,9 +11,11 @@ import { hasPersonalizationOptOut } from './personalization';
 import { resolveAuthenticatedSubject } from './authenticated-subject';
 import type { UserIdentityContext } from './recommend/types';
 
+import { readBoundedProviderJson } from './provider-fetch';
 export { createRuntimeAbortBudget, fetchWithRuntimeBudget, type RuntimeBodyOutcome } from './request-budget';
 
 export type CircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+export const ENGINE_CATALOG_CACHE_HEADER = 'X-Sonic-Engine-Catalog-Cache-Control';
 export const CHART_UPSTREAM_UNAVAILABLE = 'CHART_UPSTREAM_UNAVAILABLE';
 
 interface EndpointCircuit {
@@ -253,7 +255,7 @@ export async function callLocalEngineJson<T = any>(
     }
     let data: any;
     try {
-      data = await response.json();
+      data = await readBoundedProviderJson(response);
     } catch (error) {
       // Invalid error payloads remain consumable; timeouts/cancellation must still propagate.
       if (response.ok || signals.some((signal) => signal?.aborted) || (error as any)?.name !== 'SyntaxError') throw error;
@@ -269,10 +271,14 @@ export async function callLocalEngineJson<T = any>(
     // failure previously let an anonymous request to a public 401 endpoint
     // degrade every engine-backed feature for all users.
     completeCircuit(c, lease, response.status < 500 ? 'success' : 'failure', authRejected ? `Engine auth rejected (${response.status})` : '', threshold);
+    const catalogCachePolicy = response.ok && isCatalogReadPath(pathWithQuery) &&
+        response.headers.get('X-Sonic-Catalog-Policy') === computeContentPolicyEpoch(env)
+      ? response.headers.get(ENGINE_CATALOG_CACHE_HEADER) : null;
+    const cacheControl = catalogCachePolicy ?? response.headers.get('cache-control');
     return {
       ok: response.ok, data, status: response.status, latencyMs: Date.now() - start,
       skippedByCircuit: false, circuitState: c.state,
-      ...(response.headers.get('cache-control') ? { cacheControl: String(response.headers.get('cache-control')) } : {}),
+      ...(cacheControl ? { cacheControl } : {}),
       ...(response.ok ? {} : { error: data?.error?.message || data?.error || `Engine HTTP ${response.status}` }),
     };
   } catch (error: any) {
