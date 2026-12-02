@@ -1239,6 +1239,7 @@ function enforceResponseSize(
   response: Response,
   maxBytes: number,
   idleTimeoutMs: number,
+  totalTimeoutMs: number,
   externalSignal: AbortSignal | undefined,
   releaseBodySlot: () => void,
 ): Response {
@@ -1257,11 +1258,13 @@ function enforceResponseSize(
   let totalBytes = 0;
   let terminated = false;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
   let controllerRef: ReadableStreamDefaultController<Uint8Array>;
   const finish = () => {
     if (terminated) return;
     terminated = true;
     if (idleTimer !== undefined) clearTimeout(idleTimer);
+    if (totalTimer !== undefined) clearTimeout(totalTimer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
     releaseBodySlot();
   };
@@ -1280,6 +1283,8 @@ function enforceResponseSize(
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controllerRef = controller;
+      totalTimer = setTimeout(() => fail(new DOMException('Upstream body total timeout', 'TimeoutError')), totalTimeoutMs);
+      (totalTimer as any).unref?.();
       armIdleTimer();
       if (externalSignal?.aborted) onExternalAbort();
       else externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
@@ -1356,6 +1361,7 @@ export async function safeFetch(
     timeoutMs?: number;
     maxBytes?: number;
     bodyIdleTimeoutMs?: number;
+    bodyTotalTimeoutMs?: number;
     includeMetadata?: boolean;
     /** Pool selection: long-lived audio streams use 'media' so they cannot starve JSON/cover proxies. */
     pool?: SafeFetchPool;
@@ -1367,6 +1373,7 @@ export async function safeFetch(
   const bodyIdleTimeoutMs = Math.max(10, options?.bodyIdleTimeoutMs ?? 30000);
   const deadline = Date.now() + timeoutMs;
   const pool: SafeFetchPool = options?.pool === 'media' ? 'media' : 'json';
+  const bodyTotalTimeoutMs = Math.max(10, options?.bodyTotalTimeoutMs ?? (pool === 'media' ? 30 * 60_000 : 30_000));
   const poolLimits = SAFE_FETCH_POOL_LIMITS[pool];
   let currentUrl = typeof targetUrl === 'string' ? targetUrl : targetUrl.toString();
   let redirectsRemaining = maxRedirects;
@@ -1491,6 +1498,7 @@ export async function safeFetch(
           finalResp,
           maxBytes,
           bodyIdleTimeoutMs,
+          bodyTotalTimeoutMs,
           init?.signal ?? undefined,
           () => {
             activeUpstreamBodies[pool] = Math.max(0, activeUpstreamBodies[pool] - 1);
