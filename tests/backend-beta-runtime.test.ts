@@ -14,9 +14,10 @@ import { createServerRecommendStore } from '../server/recommend-sqlite';
 import { MemoryRecommendStore } from '../functions/_lib/sonic/recommend/memory-store';
 import {
   callLocalEngineJson, callLocalEngineStream, getLocalEngineCircuitSnapshot,
-  resetLocalEngineCircuitForTest, fetchWithRuntimeBudget,
+  resetLocalEngineCircuitForTest, fetchWithRuntimeBudget, ENGINE_CATALOG_CACHE_HEADER,
 } from '../functions/_lib/sonic/local-engine';
 import { resolvePlayableStream, callNeteaseLinuxApi } from '../functions/_lib/sonic/native-protocols';
+import { computeContentPolicyEpoch } from '../functions/_lib/sonic/licensing';
 import { handleUpstreamEndpoint } from '../functions/_lib/sonic/upstream';
 import {
   putSonicCachedJson, getSonicCachedJson, getSonicMemoryCacheStats,
@@ -1071,5 +1072,38 @@ describe('guest search source ordering', () => {
     } finally {
       kugou.mockRestore();
     }
+  });
+});
+
+it('uses a matching Engine catalog cache policy without relaxing HTTP caching', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { tracks: [] } }, { headers: {
+    'Cache-Control': 'private, no-store',
+    'X-Sonic-Catalog-Policy': computeContentPolicyEpoch(engineEnv),
+    [ENGINE_CATALOG_CACHE_HEADER]: 'public, max-age=600',
+  } })));
+  const catalog = await callLocalEngineJson('/api/sonic/search/smart?q=catalog', engineEnv);
+  expect(catalog.cacheControl).toBe('public, max-age=600');
+  const other = await callLocalEngineJson('/api/sonic/engine/health', engineEnv);
+  expect(other.cacheControl).toBe('private, no-store');
+});
+
+describe('Engine and provider body limits', () => {
+  it('rejects an undeclared oversize Engine JSON body and cancels the response', async () => {
+    const cancel = vi.fn();
+    const bytes = new Uint8Array(1024 * 1024);
+    bytes.fill(32);
+    let chunks = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunks++;
+        controller.enqueue(bytes);
+      },
+      cancel,
+    }), { headers: { 'Content-Type': 'application/json' } })));
+    const result = await callLocalEngineJson('/api/sonic/engine/health', engineEnv);
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe('Provider response exceeds size limit');
+    expect(chunks).toBeLessThanOrEqual(10);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 });

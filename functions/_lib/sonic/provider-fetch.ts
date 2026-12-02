@@ -25,13 +25,17 @@ export function isAllowedProviderHost(hostname: string): boolean {
   return PROVIDER_REDIRECT_HOSTS.has(h) || PROVIDER_CDN_PATTERNS.some((pattern) => pattern.test(h));
 }
 
+function isAllowedProviderUrl(url: URL): boolean {
+  return url.protocol === 'https:' && !url.port && !url.username && !url.password && isAllowedProviderHost(url.hostname);
+}
+
 const PROVIDER_JSON_MAX_BYTES = 8 * 1024 * 1024;
 
 /**
- * Read a JSON body with a hard byte ceiling. A hostile or broken provider must
+ * Read a provider response with a hard byte ceiling. A hostile or broken provider must
  * not be able to balloon isolate/heap memory via an unbounded response.
  */
-export async function readBoundedProviderJson(response: Response, maxBytes = PROVIDER_JSON_MAX_BYTES): Promise<any> {
+export async function readBoundedProviderText(response: Response, maxBytes = PROVIDER_JSON_MAX_BYTES): Promise<string> {
   const contentLength = Number(response.headers.get('content-length') || '');
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     void response.body?.cancel().catch(() => {});
@@ -40,8 +44,8 @@ export async function readBoundedProviderJson(response: Response, maxBytes = PRO
   const reader = response.body?.getReader();
   if (!reader) {
     const text = await response.text();
-    if (text.length > maxBytes) throw new Error('Provider response exceeds size limit');
-    return JSON.parse(text);
+    if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error('Provider response exceeds size limit');
+    return text;
   }
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -60,13 +64,17 @@ export async function readBoundedProviderJson(response: Response, maxBytes = PRO
       merged.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return JSON.parse(new TextDecoder().decode(merged));
+    return new TextDecoder().decode(merged);
   } catch (error) {
-    try { await reader.cancel(error); } catch {}
+    void reader.cancel(error).catch(() => {});
     throw error;
   } finally {
     reader.releaseLock();
   }
+}
+
+export async function readBoundedProviderJson(response: Response, maxBytes = PROVIDER_JSON_MAX_BYTES): Promise<any> {
+  return JSON.parse(await readBoundedProviderText(response, maxBytes));
 }
 
 /**
@@ -94,7 +102,7 @@ export async function fetchProviderUrl(
   let redirects = 0;
 
   while (true) {
-    if (currentUrl.protocol !== 'https:' || !isAllowedProviderHost(currentUrl.hostname)) {
+    if (!isAllowedProviderUrl(currentUrl)) {
       throw new Error('Provider request target is not an authorized HTTPS host');
     }
     signal?.throwIfAborted();
@@ -115,7 +123,7 @@ export async function fetchProviderUrl(
     if (++redirects > 3) throw new Error('Too many provider redirects');
 
     const nextUrl = new URL(location, currentUrl);
-    if (nextUrl.protocol !== 'https:' || !isAllowedProviderHost(nextUrl.hostname)) {
+    if (!isAllowedProviderUrl(nextUrl)) {
       throw new Error('Provider redirect target is not an authorized HTTPS host');
     }
     if (nextUrl.origin !== currentUrl.origin) {
@@ -166,7 +174,7 @@ export async function fetchProviderDirect(
   } catch {
     throw new Error('Invalid provider URL');
   }
-  if (url.protocol !== 'https:' || !isAllowedProviderHost(url.hostname)) {
+  if (!isAllowedProviderUrl(url)) {
     throw new Error('Provider request target is not an authorized HTTPS host');
   }
   return fetchWithRuntimeBudget(url.toString(), { ...init, redirect: 'error' }, {

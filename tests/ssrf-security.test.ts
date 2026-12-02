@@ -316,6 +316,15 @@ describe('Provider redirect hardening', () => {
     }
   });
 
+  it('rejects a nonstandard HTTPS port even on an approved provider host', async () => {
+    const send = vi.fn(async () => new Response(null, {
+      status: 302, headers: { Location: 'https://music.163.com:8443/fixture' },
+    }));
+    vi.stubGlobal('fetch', send);
+    await expect(fetchProviderUrl('https://music.163.com/start')).rejects.toThrow('not an authorized HTTPS host');
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('caps the redirect chain', async () => {
     let n = 0;
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, {

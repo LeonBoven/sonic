@@ -19,6 +19,7 @@ import {
   fetchProviderDirect,
   isAllowedProviderHost,
   readBoundedProviderJson,
+  readBoundedProviderText,
 } from './provider-fetch';
 
 // Re-exported from the dependency-free provider boundary so existing importers
@@ -248,7 +249,7 @@ export async function searchNeteaseNative(
         signal,
       }, cfg.timeoutMs);
       if (res.ok) {
-        const json = (await res.json()) as any;
+        const json = await readBoundedProviderJson(res);
         const songs = json?.result?.songs;
         if (Array.isArray(songs)) {
           return {
@@ -293,7 +294,7 @@ export async function resolveNeteaseCoverUrl(id: string, env?: AppEnv, signal?: 
         signal,
       }, 4500);
       if (res.ok) {
-        const json = (await res.json()) as any;
+        const json = await readBoundedProviderJson(res);
         const pic = json?.songs?.[0]?.al?.picUrl;
         if (pic) return toHttpsIfSafe(String(pic));
       }
@@ -343,7 +344,7 @@ export async function resolveNeteaseCoverUrl(id: string, env?: AppEnv, signal?: 
         signal,
       }, 4500);
     if (dRes.ok) {
-      const dJson = (await dRes.json()) as any;
+      const dJson = await readBoundedProviderJson(dRes);
       const pic = dJson?.songs?.[0]?.album?.picUrl || dJson?.songs?.[0]?.al?.picUrl || dJson?.songs?.[0]?.artists?.[0]?.picUrl;
       if (pic) return toHttpsIfSafe(String(pic));
     }
@@ -383,7 +384,7 @@ export async function resolveQQCoverUrl(idOrMid: string, env?: AppEnv, signal?: 
       signal,
     }, 4000);
     if (res.ok) {
-      const json = (await res.json()) as any;
+      const json = await readBoundedProviderJson(res);
       const albumMid = json?.songinfo?.data?.track_info?.album?.mid;
       const singerMid = json?.songinfo?.data?.track_info?.singer?.[0]?.mid;
       if (albumMid && albumMid !== '00000000000000') {
@@ -421,7 +422,7 @@ export async function resolveKugouCoverUrl(hash: string, env?: AppEnv, signal?: 
       signal,
     }, 4500);
     if (res.ok) {
-      const json = (await res.json()) as any;
+      const json = await readBoundedProviderJson(res);
       const rawImg = json?.album_img || json?.imgUrl || '';
       if (rawImg) {
         return toHttpsIfSafe(String(rawImg).replace('{size}', '400'));
@@ -448,7 +449,7 @@ export async function searchKuwoNative(
       void res.body?.cancel().catch(() => {});
       throw new Error(`Kuwo search HTTP ${res.status}`);
     }
-    const rawText = await res.text();
+    const rawText = await readBoundedProviderText(res);
     let json: any = null;
     try {
       json = JSON.parse(rawText);
@@ -502,7 +503,7 @@ export async function fetchKuwoLyricsNative(rid: string, signal?: AbortSignal): 
       signal,
     }, 5000);
     if (!res.ok) return '';
-    const json = (await res.json()) as any;
+    const json = await readBoundedProviderJson(res);
     const lrclist = json?.data?.lrclist;
     if (!Array.isArray(lrclist) || lrclist.length === 0) return '';
     return lrclist
@@ -588,7 +589,7 @@ async function resolveNeteaseSingleStream(
       const u = `${cfg.ncmApiUrl}/song/url/v1?id=${encodeURIComponent(cleanId)}&level=${encodeURIComponent(level)}${cfg.realIp ? `&realIP=${encodeURIComponent(cfg.realIp)}` : ''}`;
       const res = await nativeFetch(u, { headers, signal }, cfg.timeoutMs);
       if (res.ok) {
-        const json = (await res.json()) as any;
+        const json = await readBoundedProviderJson(res);
         const item = json?.data?.[0];
         if (item?.url && typeof item.url === 'string' && (item.id == null || String(item.id) === cleanId)) {
           const type = String(item.type || '').toLowerCase();
@@ -675,7 +676,7 @@ async function resolveQQSingleStream(
     signal,
   }, 5000);
   if (!res.ok) return null;
-  const json = (await res.json()) as any;
+  const json = await readBoundedProviderJson(res);
   const info = json?.req_0?.data?.midurlinfo?.[0];
   if (!info?.purl) return null;
 
@@ -705,7 +706,7 @@ async function resolveKugouSingleStream(
     signal,
   }, 5000);
   if (!res.ok) return null;
-  const json = (await res.json()) as any;
+  const json = await readBoundedProviderJson(res);
   if (!json?.url || typeof json.url !== 'string') return null;
   return {
     url: toHttpsIfSafe(json.url),
@@ -732,7 +733,7 @@ async function resolveKuwoSingleStream(
       signal,
     }, 5000);
   if (!antiRes.ok) return null;
-  const rawUrl = (await antiRes.text()).trim();
+  const rawUrl = (await readBoundedProviderText(antiRes, 8192)).trim();
   if (!rawUrl.startsWith('http')) return null;
 
   // Reject Kuwo's 181KB copyright/region voice prompt clip (`/nf/resource/.../588957081.mp3`)
@@ -1389,7 +1390,7 @@ async function resolvePlayableStreamWithinBudget(
         },
       );
       if (gdRes.ok) {
-        const gdData = (await gdRes.json()) as any;
+        const gdData = await readBoundedProviderJson(gdRes);
         if (gdData?.url && typeof gdData.url === 'string' && gdData.url.startsWith('http')) {
           attempts.push({ provider: 'gdstudio', via: 'external-source', ok: true, ms: Date.now() - gdStart });
           const finalUrl = toHttpsIfSafe(gdData.url);
@@ -1430,7 +1431,7 @@ async function resolvePlayableStreamWithinBudget(
           signal,
         }, 2000);
       if (dRes.ok) {
-        const dJson = (await dRes.json()) as any;
+        const dJson = await readBoundedProviderJson(dRes);
         const songObj = dJson?.songs?.[0];
         if (songObj?.name) {
           trackTitle = String(songObj.name);
@@ -1508,7 +1509,7 @@ async function resolvePlayableStreamWithinBudget(
           `https://songsearch.kugou.com/song_search_v2?keyword=${encodeURIComponent(searchKeywords)}&page=1&pagesize=5&clientver=&platform=WebFilter`,
           { headers: { 'User-Agent': DESKTOP_UA }, signal }, timeoutRemaining);
         if (kgRes.ok) {
-          const kgJson = (await kgRes.json()) as any;
+          const kgJson = await readBoundedProviderJson(kgRes);
           const items = kgJson?.data?.lists || kgJson?.data?.info || [];
           const freeItem = items.find((it: any) => {
             const priv = it.Privilege ?? it.privilege;
@@ -1641,7 +1642,7 @@ async function resolvePlayableStreamWithinBudget(
           },
         );
         if (gdRes.ok) {
-          const gdData = (await gdRes.json()) as any;
+          const gdData = await readBoundedProviderJson(gdRes);
           if (gdData?.url && typeof gdData.url === 'string' && gdData.url.startsWith('http')) {
             attempts.push({ provider: 'gdstudio', via: 'external-source', ok: true, ms: Date.now() - gdStart });
             const finalUrl = toHttpsIfSafe(gdData.url);
@@ -1689,7 +1690,7 @@ async function resolvePlayableStreamWithinBudget(
           },
         );
         if (searchRes.ok) {
-          const searchData = (await searchRes.json()) as any;
+          const searchData = await readBoundedProviderJson(searchRes);
           if (Array.isArray(searchData) && searchData.length > 0) {
             // Find candidate passing strict title, artist similarity, and duration check
             const matchedCandidate = searchData.find((item: any) => {
@@ -1741,7 +1742,7 @@ async function resolvePlayableStreamWithinBudget(
                 },
               );
               if (gdRes2.ok) {
-                const gdData2 = (await gdRes2.json()) as any;
+                const gdData2 = await readBoundedProviderJson(gdRes2);
                 if (gdData2?.url && typeof gdData2.url === 'string' && gdData2.url.startsWith('http')) {
                   attempts.push({ provider: 'gdstudio', via: 'external-search-match', ok: true, ms: Date.now() - gdStart });
                   const finalUrl2 = toHttpsIfSafe(gdData2.url);

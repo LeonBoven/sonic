@@ -1,3 +1,9 @@
+export function preventSharedCaching(headers: Headers): void {
+  for (const name of ['Cache-Control', 'CDN-Cache-Control', 'Cloudflare-CDN-Cache-Control']) {
+    headers.set(name, 'private, no-store');
+  }
+}
+
 export function corsHeaders(extra?: HeadersInit): Headers {
   const headers = new Headers();
   headers.set('Access-Control-Allow-Origin', '*');
