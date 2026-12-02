@@ -9,7 +9,7 @@ import {
   normalizeEnginePathname,
   resetRateLimitsForTest,
   resetSafeFetchStateForTest,
-  safeFetch,
+  safeFetch, getSafeFetchPoolStatsForTest,
   validateSafeUrl,
 } from '../functions/_lib/sonic/security';
 import { onRequest as stream } from '../functions/api/music/stream';
@@ -373,6 +373,28 @@ describe('public beta: independent first-byte and active-body budgets', () => {
     expect(canceled).toHaveBeenCalledTimes(17); // The refused 17th response is canceled as well.
     vi.stubGlobal('fetch', async () => audio());
     expect(await (await safeFetch(MEDIA, undefined, OPTIONS)).text()).toBe('audio');
+  });
+  it('cancels a trickling upstream at the total body deadline and releases its slot', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal('fetch', async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { source = controller; },
+      cancel,
+    })));
+    const response = await safeFetch(MEDIA, undefined, {
+      ...OPTIONS, bodyIdleTimeoutMs: 30, bodyTotalTimeoutMs: 75,
+    });
+    const reading = expect(response.arrayBuffer()).rejects.toMatchObject({
+      name: 'TimeoutError', message: 'Upstream body total timeout',
+    });
+    for (let chunk = 0; chunk < 4; chunk++) {
+      source.enqueue(Uint8Array.of(chunk));
+      await vi.advanceTimersByTimeAsync(chunk === 3 ? 16 : 20);
+    }
+    await reading;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(getSafeFetchPoolStatsForTest().bodies.json).toBe(0);
   });
   it('stream and forward expose overload as retryable 503 without changing the error envelope', async () => {
     vi.stubGlobal('fetch', async () => new Response(new ReadableStream()));
