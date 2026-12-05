@@ -119,6 +119,7 @@ jobs:
           path: |
             dist
             reports/sbom
+            reports/release-readiness/artifacts/sonic-*.tar.gz*
           retention-days: 7
 
   docker:

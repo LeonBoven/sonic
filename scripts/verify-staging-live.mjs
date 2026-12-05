@@ -692,9 +692,16 @@ async function selfTest() {
   console.log(JSON.stringify({ ok: true, checks: ['production and unscoped URLs rejected', 'only isolated staging HTTPS hosts accepted', 'loopback bridge rejects external Origin', 'one-use private invitation redirect has no-referrer and no-store'] }));
 }
 async function main() {
-  const { values } = parseArgs({ options: { preflight: { type: 'boolean' }, stable: { type: 'boolean' }, 'serve-browser': { type: 'boolean' }, 'self-test': { type: 'boolean' }, manifest: { type: 'string' }, url: { type: 'string' }, help: { type: 'boolean' } }, strict: true });
+  const { values } = parseArgs({ options: { 'invite-entry-only': { type: 'boolean' }, preflight: { type: 'boolean' }, stable: { type: 'boolean' }, 'serve-browser': { type: 'boolean' }, 'self-test': { type: 'boolean' }, manifest: { type: 'string' }, url: { type: 'string' }, help: { type: 'boolean' } }, strict: true });
   if (values.help) {
-    console.log('Read-only stable Staging preflight: node scripts/verify-staging-live.mjs --preflight\nPost-deploy checks: node scripts/verify-staging-live.mjs [--manifest path] [--url isolated-preview-url]\nStable Staging checks: node scripts/verify-staging-live.mjs --stable\nLegacy gate checks and one-use browser entry: node scripts/verify-staging-live.mjs --serve-browser\nLocal security checks: node scripts/verify-staging-live.mjs --self-test\nExisting Cloudflare auth and the fixed authorized SSH connection are required. Product invite checks use a dedicated disposable SONIC_STAGING_TEST_INVITE_CODE from the environment. Live checks create fresh random subjects and verify their cleanup.');
+    console.log('Public invite entry check: node scripts/verify-staging-live.mjs --invite-entry-only\nRead-only stable Staging preflight: node scripts/verify-staging-live.mjs --preflight\nPost-deploy checks: node scripts/verify-staging-live.mjs [--manifest path] [--url isolated-preview-url]\nStable Staging checks: node scripts/verify-staging-live.mjs --stable\nLegacy gate checks and one-use browser entry: node scripts/verify-staging-live.mjs --serve-browser\nLocal security checks: node scripts/verify-staging-live.mjs --self-test\nExisting Cloudflare auth and the fixed authorized SSH connection are required. Product invite checks use a dedicated disposable SONIC_STAGING_TEST_INVITE_CODE from the environment. Live checks create fresh random subjects and verify their cleanup.');
+    return;
+  }
+  if (values['invite-entry-only']) {
+    ensure(Object.keys(values).length === 1, 'INVITE_ENTRY_OPTIONS_CONFLICT');
+    const base = 'https://sonic-staging.pages.dev';
+    await verifyInviteGate(base);
+    console.log(JSON.stringify({ ok: true, mode: 'invite-entry-only', base, checks }));
     return;
   }
   if (values['self-test']) return selfTest();

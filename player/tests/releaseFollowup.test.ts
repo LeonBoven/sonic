@@ -8,6 +8,7 @@ import * as Vue from 'vue'
 import * as searchSuggestions from '@/composables/useSearchSuggestions'
 import * as transformers from '@/utils/transformers'
 import * as searchErrors from '@/utils/searchErrors'
+import * as abortSignals from '@/utils/abortSignals'
 import * as paginationUtils from '@/utils/pagination'
 
 // Compile only the components under test: the shared Vitest config intentionally has no
@@ -59,6 +60,7 @@ const dependencies: Record<string, unknown> = {
   '@/stores/modules/global': { useGlobalStore: () => globalStore },
   '@/stores/modules/recommend': { useRecommendStore: () => recommendStore },
   '@/utils/transformers': transformers,
+  '@/utils/abortSignals': abortSignals,
   '@/utils/searchErrors': searchErrors,
   '@/utils/pagination': paginationUtils,
   '@/utils/time': { formatCount: (n: number) => String(n) },

@@ -1,3 +1,4 @@
+import { anySignal, timeoutSignal } from '@/utils/abortSignals'
 import { onUnmounted, ref } from 'vue'
 
 export function useHomeSections() {
@@ -11,11 +12,17 @@ export function useHomeSections() {
     active = controller
     isLoading.value = true
     loadFailed.value = false
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4000)])
-    const results = await Promise.allSettled(sections(signal))
-    if (active !== controller || controller.signal.aborted) return
-    loadFailed.value = results.some(result => result.status === 'rejected')
-    isLoading.value = false
+    try {
+      const signal = anySignal([controller.signal, timeoutSignal(4000)])
+      const results = await Promise.allSettled(sections(signal))
+      if (active === controller && !controller.signal.aborted) {
+        loadFailed.value = results.some(result => result.status === 'rejected')
+      }
+    } catch {
+      if (active === controller && !controller.signal.aborted) loadFailed.value = true
+    } finally {
+      if (active === controller && !controller.signal.aborted) isLoading.value = false
+    }
   }
 
   onUnmounted(() => active?.abort())

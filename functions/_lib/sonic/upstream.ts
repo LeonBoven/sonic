@@ -302,6 +302,11 @@ async function handleUpstreamWithinBudget(endpoint: string, url: URL, request: R
   };
   const normEndpoint = endpoint.replace(/^\/+|\/+$/g, '').toLowerCase();
   const chartField = chartCatalogField(normEndpoint);
+  // The player requests a short new-song list. Some catalog implementations always return their full chart.
+  const rawLimit = url.searchParams.get('limit')?.trim() || '';
+  const newSongLimit = normEndpoint === 'personalized/newsong'
+    ? (/^-?\d+$/.test(rawLimit) ? Math.max(1, Math.min(100, Number(rawLimit))) : 100)
+    : undefined;
   const compatibilitySearch = ['cloudsearch', 'search'].includes(normEndpoint);
   const compatibilityType = compatibilitySearch ? (url.searchParams.get('type') || '1') : '';
   const compatibilityCloudType = isCloudSearchType(compatibilityType) ? compatibilityType : undefined;
@@ -411,7 +416,10 @@ async function handleUpstreamWithinBudget(endpoint: string, url: URL, request: R
         !engineCacheLower.includes('no-store')
           ? engineCache
           : 'private, no-store';
-      return jsonResponse(engineRes.data, {
+      const payload = newSongLimit === undefined ? engineRes.data : {
+        ...engineRes.data, data: engineRes.data.data.slice(0, newSongLimit),
+      };
+      return jsonResponse(payload, {
         headers: {
           'Cache-Control': cacheControl,
           'X-Sonic-Provider': 'local-engine',
@@ -639,7 +647,7 @@ async function handleUpstreamWithinBudget(endpoint: string, url: URL, request: R
       if (!resp.ok) return chartCatalogUnavailable();
       const entries = chartCatalogList(await resp.json(), 'data');
       if (!entries) return chartCatalogUnavailable();
-      return topSongsResponse(entries);
+      return topSongsResponse(newSongLimit === undefined ? entries : entries.slice(0, newSongLimit));
     } catch { request.signal.throwIfAborted(); }
     return chartCatalogUnavailable();
   }

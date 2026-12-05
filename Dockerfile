@@ -10,18 +10,24 @@
 
 FROM node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS frontend
 ARG PNPM_VERSION=10.34.5
+WORKDIR /app/player
+COPY player ./
+COPY scripts/write-release-manifest.mjs scripts/release-inputs.mjs /app/scripts/
+# Keep build dependencies out of intermediate image layers on small runners.
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/pnpm-store \
+    --mount=type=secret,id=proxy_ca \
+    set -eu; \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm install -g "pnpm@$PNPM_VERSION"; \
+    pnpm install --frozen-lockfile --store-dir /pnpm-store; \
+    pnpm run build; \
+    rm -rf node_modules
 ARG SONIC_RELEASE_COMMIT=unknown
 ARG SONIC_BUILD_TIME=
 ARG SONIC_RELEASE_ID=
 ARG SONIC_SOURCE_DIGEST=
 ARG SONIC_RELEASE_DIRTY=
-WORKDIR /app/player
-RUN npm install -g pnpm@${PNPM_VERSION} && pnpm --version
-COPY player/package.json player/pnpm-lock.yaml player/pnpm-workspace.yaml player/.npmrc ./
-RUN pnpm install --frozen-lockfile
-COPY player ./
-COPY scripts/write-release-manifest.mjs scripts/release-inputs.mjs /app/scripts/
-RUN pnpm run build
 # A release build must use the digest of the whole source checkout, not this partial stage.
 RUN set -eu; \
     if [ "${SONIC_RELEASE_COMMIT}" != "unknown" ]; then \
@@ -39,14 +45,19 @@ RUN set -eu; \
 FROM node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS engine
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
 COPY functions ./functions
 COPY server ./server
 COPY tsconfig.json ./
 COPY scripts/build-engine.mjs scripts/release-artifacts.mjs scripts/release-inputs.mjs ./scripts/
 COPY scripts/recommend-recovery-guard.mjs ./scripts/
 COPY --from=frontend /app/player/dist/release.json ./dist/release.json
-RUN npm run build:engine -- --partial-docker-stage
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=secret,id=proxy_ca \
+    set -eu; \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm ci; \
+    npm run build:engine -- --partial-docker-stage; \
+    rm -rf node_modules
 
 FROM node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS runtime
 ARG SONIC_RELEASE_COMMIT=unknown

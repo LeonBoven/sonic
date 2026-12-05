@@ -208,6 +208,9 @@ async function handleApi(req, res, url) {
   }
 
   if (p === '/api/sonic/search/nexus') {
+    if (q.get('q') === 'media-smoke') {
+      return sendJson(res, { data: { tracks: [{ ...track(9002), platform: 'synthetic' }] } })
+    }
     return sendJson(res, { data: { tracks: [], total: 0 } })
   }
 

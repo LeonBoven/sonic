@@ -52,6 +52,11 @@ test.describe('移动端响应式与可访问性', () => {
   })
 
   test('mobile home shows recovered new songs from the release gateway response', async ({ page }) => {
+    // Earlier Safari/WebViews support AbortController but lack these newer static methods.
+    await page.addInitScript(() => {
+      Object.defineProperty(AbortSignal, 'any', { configurable: true, value: undefined })
+      Object.defineProperty(AbortSignal, 'timeout', { configurable: true, value: undefined })
+    })
     let recovered = false
     await page.route('**/api/personalized/newsong?**', route => route.fulfill(recovered
       ? { json: { code: 200, data: [{ id: 9001, name: 'Recovered new song', duration: 20, dt: 20000 }] } }

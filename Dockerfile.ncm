@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # Internal NetEase Protocol Sidecar (Pinned @neteasecloudmusicapienhanced/api@4.41.1, MIT License)
 # Strictly internal to Docker Compose network; VIP unblock (`ENABLE_UNBLOCK`) disabled by default.
 # Same Node base digest as the verified 2026-11-02 engine build; no base upgrade.
@@ -5,7 +6,11 @@ FROM node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf
 WORKDIR /app
 
 COPY ncm-sidecar/package.json ncm-sidecar/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=secret,id=proxy_ca \
+    set -eu; \
+    if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
+    npm ci --omit=dev --ignore-scripts
 
 ENV NODE_ENV=production
 ENV PORT=3000

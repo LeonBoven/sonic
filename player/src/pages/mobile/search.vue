@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { anySignal, timeoutSignal } from '@/utils/abortSignals'
 import { cloudSearch, searchSuggest, searchDefault, searchHotDetail, playlistTrackAll } from '@/api'
 import LazyImage from '@/components/Ui/LazyImage.vue'
 import Pagination from '@/components/Ui/Pagination.vue'
@@ -281,7 +282,7 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
   try {
     const response = await fetch(
       `/api/sonic/search/nexus?interactive=1&q=${encodeURIComponent(term)}&page=${state.songPage}&count=${state.songPageSize}${nocache ? '&nocache=1' : ''}`,
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]), cache: nocache ? 'no-store' : undefined }
+      { signal: anySignal([signal, timeoutSignal(3500)]), cache: nocache ? 'no-store' : undefined }
     )
     if (!response.ok) {
       throw Object.assign(new Error(`Sonic HTTP ${response.status}`), { status: response.status })
@@ -360,7 +361,7 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
       limit: state.songPageSize,
       offset: (state.songPage - 1) * state.songPageSize,
       ...(nocache ? { nocache: 1 } : {}),
-    }, AbortSignal.any([signal, AbortSignal.timeout(3000)]))
+    }, anySignal([signal, timeoutSignal(3000)]))
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(res, 'songs')
     const { songs, total } = transformSearchSongs(res as Record<string, unknown>)
@@ -393,7 +394,7 @@ const fetchPlaylists = async (signal: AbortSignal, generation: number) => {
       type: 1000,
       limit: state.playlistPageSize,
       offset: (state.playlistPage - 1) * state.playlistPageSize,
-    }, AbortSignal.any([signal, AbortSignal.timeout(3000)]))
+    }, anySignal([signal, timeoutSignal(3000)]))
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(res, 'playlists')
     const { playlists, total } = transformSearchPlaylists(res as Record<string, unknown>)
@@ -415,7 +416,7 @@ const fetchMVs = async (signal: AbortSignal, generation: number) => {
       type: 1004,
       limit: state.mvPageSize,
       offset: (state.mvPage - 1) * state.mvPageSize,
-    }, AbortSignal.any([signal, AbortSignal.timeout(3000)]))
+    }, anySignal([signal, timeoutSignal(3000)]))
     if (signal.aborted || generation !== searchGeneration) return
     checkSearchPayload(res, 'mvs')
     const { mvs, total } = transformSearchMVs(res as Record<string, unknown>)

@@ -1,3 +1,4 @@
+import { timeoutSignal } from '@/utils/abortSignals'
 /**
  * EpoCanvas Sonic - EpoMail OAuth account state.
  * Access invites are intentionally independent from this store.
@@ -122,7 +123,7 @@ export const useAuthStore = defineStore('auth', {
       const check = (async () => {
         if (!requests.capabilityKnown) {
           requests.capability ??= httpGet<{ auth?: { oauthEnabled?: boolean } }>('', undefined, {
-            signal: AbortSignal.timeout(4000),
+            signal: timeoutSignal(4000),
           }).then(api => {
             requests.capabilityKnown = true
             return api?.auth?.oauthEnabled === true

@@ -791,6 +791,16 @@ describe('new-song regions', () => {
     return handleUpstreamEndpoint(endpoint, url, new Request(url), { SONIC_ENV: 'test', SONIC_ENABLE_LOCAL_ENGINE: '0', ...env });
   };
 
+  it.each([['?limit=1', 1], ['?limit=6', 6], ['', 100], ['?limit=101', 100], ['?limit=0', 1]] as const)(
+    'bounds personalized new songs for %s', async (query, expected) => {
+      const data = Array.from({ length: 105 }, (_, id) => ({ id, dt: 1500 }));
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 200, data })));
+      const response = await request(String(query), {}, 'personalized/newsong');
+      expect(response.status).toBe(200);
+      expect((await response.json()).data).toHaveLength(expected);
+    },
+  );
+
   it.each([7, 96, 8, 16])('encodes region %i in the direct WEAPI request', async (areaId) => {
     vi.spyOn(crypto, 'getRandomValues').mockImplementation(array => {
       if (array instanceof Uint8Array) array.set(Array.from({ length: 16 }, (_, i) => i));

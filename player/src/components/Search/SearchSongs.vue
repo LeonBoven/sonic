@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { anySignal, timeoutSignal } from '@/utils/abortSignals'
 import { useRouter } from 'vue-router'
 import MobileSearchError from '@/components/Search/MobileSearchError.vue'
 import { cloudSearch } from '@/api'
@@ -104,7 +105,7 @@ const fetchSongs = async (nocache = false) => {
   requestController?.abort()
   const controller = new AbortController()
   requestController = controller
-  const stageSignal = (timeout: number) => AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)])
+  const stageSignal = (timeout: number) => anySignal([controller.signal, timeoutSignal(timeout)])
   const term = props.keywords?.trim()
   state.errorKind = ''
   state.results = []

@@ -149,6 +149,17 @@ node scripts/release-inputs.mjs --verify release.json --index release-files.json
 
    同时设置 `SONIC_PRODUCTION_RATE_LIMIT_NAMESPACE_ID` 和独立的 `SONIC_STAGING_ENGINE_SECRET`。生产采用邀请制时另设 `SONIC_PRODUCTION_ACCESS_NAMESPACE_ID`。预检核对生产目标绑定并重新验证稳定 Staging 的产物、限流、邀请存储及两侧有效来源。生产 Pages/Engine 的允许来源和有效来源应同时匹配批准的生产集合。
 
+### 本次候选的媒体放量检查
+
+使用已有项目 `sonic-staging`，稳定分支为 `staging`。在 Cloudflare Pages 的 **Preview** 和 **Production**（稳定 Staging）两套设置中配置 `SONIC_ENV=staging`、`SONIC_ACCESS_MODE=invite`、`SONIC_REQUIRE_DURABLE_INVITES=1` 和受控的 `SONIC_INVITE_CODES`。每套环境分别绑定 `SONIC_ACCESS_BUCKETS` 到自己的 `SonicAccessStore` 命名空间、`SONIC_RATE_LIMIT_BUCKETS` 到自己的 `SonicRateBucket` 命名空间。切换配置时保持旧会话和已核销码的撤销语义，并按《REMOTE-INVITE-BETA-HANDOFF》部署和验证同一制品。
+
+可以先用 `node scripts/verify-staging-live.mjs --invite-entry-only` 匿名检查入口是否已切换。完整验收仍需执行隔离预览与稳定 Staging 的认证检查。
+
+1. 每个首发来源选择已批准的录音。通过受控环境提供 `SONIC_SMOKE_QUERY`（能检索该曲的关键词）、`SONIC_SMOKE_SOURCE`（白名单来源）和 `SONIC_SMOKE_TRACK_ID`（来源曲目 ID）。邀请模式另从同一域名已兑换的专用测试会话提供 `SONIC_SMOKE_ACCESS_SESSION`，仅传 Cookie 的值。预览、稳定 Staging 与生产使用各自独立的会话。
+2. 在安装项目依赖与 Playwright Chromium 的 checkout 或解压目录，运行 `npm run verify:media -- https://sonic-staging.pages.dev`。在真实样本上核对搜索身份、精确字节区间、浏览器解码、起播以及 Seek 后持续推进。记录产物身份、来源与结果；按前述清单另验歌词、OAuth、真机、告警及回滚。
+3. `npm run deploy -- --preflight` 在上传之前检查样本配置。正式部署脚本在验证远端版本后复测该样本；媒体检查失败会以非零状态退出，值班人员按回滚手册处理。设置既有的 `SONIC_ALERT_WEBHOOK_URL` 可将失败告警发送至值班接收端。可由既有监控低频运行 `npm run verify:media` 并将非零退出接到告警。运行机可用 `E2E_CHROMIUM_EXECUTABLE` 指向已安装的 Chromium。
+4. CI 的 `sonic-dist` 制品包含可核验重建的源码包、SHA-256 和 SBOM。使用受信任代理的构建机可在 `docker build` 加上 `--secret id=proxy_ca,src=/path/to/trusted-ca.pem`，证书只在依赖安装步骤挂载。
+
 ## E. 部署后冒烟（真实 HTTP）
 
 - [ ] `GET /` 200，静态资源 200。

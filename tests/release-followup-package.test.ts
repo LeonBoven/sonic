@@ -120,6 +120,7 @@ function productionFixture() {
       SONIC_CONTENT_POLICY: 'strict-allowlist', SONIC_ALLOWED_SOURCES: 'netease', SONIC_ENGINE_SECRET: 's'.repeat(48),
       SONIC_DEPLOY_VERIFY_URL: 'https://sonic-prod.pages.dev', SONIC_DEPLOY_VERIFY_ENGINE_URL: 'https://engine.example.test',
       SONIC_PRODUCTION_ACCEPTANCE_FILE: join(control, 'acceptance.json'),
+      SONIC_SMOKE_QUERY: 'fixture', SONIC_SMOKE_TRACK_ID: '1001', SONIC_SMOKE_SOURCE: 'netease', SONIC_SMOKE_ACCESS_SESSION: 'test-fixture',
       WRANGLER_CLI: wrangler, ALLOW_DIRTY_DEPLOY: '1', ALLOW_UNVERIFIED_DEPLOY: '1', ...extra,
     },
   });
@@ -519,9 +520,9 @@ describe('complete, secret-safe release source packages', { timeout: 30_000 }, (
     }
     const dockerfile = readFileSync(join(repo, 'Dockerfile'), 'utf8');
     expect(dockerfile).toContain('--partial-docker-stage');
-    expect(dockerfile).toContain('player/pnpm-workspace.yaml player/.npmrc');
+    expect(dockerfile).toContain('COPY player ./');
     expect(dockerfile).toContain('pnpm install --frozen-lockfile');
-    expect(dockerfile).toContain('RUN npm ci');
+    expect(dockerfile).toContain('npm ci;');
     expect(readFileSync(join(repo, '.dockerignore'), 'utf8')).toContain('!Dockerfile.ncm');
   });
 });

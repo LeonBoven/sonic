@@ -20,6 +20,7 @@ declare global {
   const acceptHMRUpdate: typeof import('pinia').acceptHMRUpdate
   const adaptColorForTheme: typeof import('../utils/colorThemeAdapter').adaptColorForTheme
   const adaptColorsForTheme: typeof import('../utils/colorThemeAdapter').adaptColorsForTheme
+  const anySignal: typeof import('../utils/abortSignals').anySignal
   const buildDownloadKey: typeof import('../utils/indexedDB').buildDownloadKey
   const buildDownloadStreamUrl: typeof import('../utils/indexedDB').buildDownloadStreamUrl
   const buildProbeUrl: typeof import('../utils/qualityProbe').buildProbeUrl
@@ -182,6 +183,7 @@ declare global {
   const streamSourcePair: typeof import('../utils/audioUtils').streamSourcePair
   const syncWordElements: typeof import('../utils/lyricsWordSync').syncWordElements
   const testSongs: typeof import('../utils/testSongs').testSongs
+  const timeoutSignal: typeof import('../utils/abortSignals').timeoutSignal
   const toRaw: typeof import('vue').toRaw
   const toRef: typeof import('vue').toRef
   const toRefs: typeof import('vue').toRefs

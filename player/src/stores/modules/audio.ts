@@ -1,3 +1,4 @@
+import { anySignal, timeoutSignal } from '@/utils/abortSignals'
 /**
  * 音频播放器 Store
  * 核心模块：管理音频播放、播放列表、播放模式、音量等全部播放器状态
@@ -1088,7 +1089,7 @@ export const useAudioStore = defineStore('audio', {
                 title: song.name,
                 artist: song.artist,
                 level: settingsStore.audioQuality,
-              }, AbortSignal.timeout(1500))
+              }, timeoutSignal(1500))
               const url = res?.data?.[0]?.url || res?.data?.data?.[0]?.url || res?.url || ''
               if (url && !musicStreamUrl(url)) return url
             } catch {}
@@ -1199,7 +1200,7 @@ export const useAudioStore = defineStore('audio', {
       try {
         response = await fetch(mediaUrl, {
           method: 'HEAD',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+          signal: anySignal([controller.signal, timeoutSignal(4000)]),
         })
       } catch {
         return mediaUrl
@@ -1232,7 +1233,7 @@ export const useAudioStore = defineStore('audio', {
       try {
         const response = await fetch(url, {
           headers: { Range: 'bytes=0-0' },
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]),
+          signal: anySignal([controller.signal, timeoutSignal(2500)]),
         })
         void response.body?.cancel().catch(() => {})
         if (controller.signal.aborted) return 0

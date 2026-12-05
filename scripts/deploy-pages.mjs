@@ -5,6 +5,8 @@ import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildPagesDeploymentTree, deploymentSourceIds, parseDeploymentOrigin, readStagingAcceptance, verifyAcceptedStableDeployment, verifyProductionPagesBinding } from './pages-release-lib.mjs';
 
+import { mediaSample, verifyMedia } from './verify-media-playback.mjs';
+
 const require = createRequire(import.meta.url);
 
 function requireEnv(name) {
@@ -73,6 +75,7 @@ async function deploy({ preflight }) {
     if (!verify('--engine-only', engineOrigin)) {
       throw new Error('Production Engine preflight failed before uploading Pages');
     }
+    const sample = mediaSample();
     if (preflight) {
       return {
         ok: true, decision: 'GO', mode: 'production-preflight', project, branch,
@@ -102,6 +105,11 @@ async function deploy({ preflight }) {
 
     if (!verify(verifyOrigin)) {
       throw new Error('Deployment is live but failed verification. Restore the last known good release using the rollback runbook.');
+    }
+    try {
+      await verifyMedia(verifyOrigin, sample);
+    } catch (error) {
+      throw new Error('Live media smoke failed. Stop rollout and follow the rollback runbook: ' + error.message);
     }
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true });

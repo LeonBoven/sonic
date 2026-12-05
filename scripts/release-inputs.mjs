@@ -31,7 +31,7 @@ export const REQUIRED_RELEASE_FILES = Object.freeze([
   'js/index.js', 'js/playlist-view.js', '.github/workflows/ci.yml',
   'scripts/release-inputs.mjs', 'scripts/write-release-manifest.mjs',
   'scripts/package-release.mjs', 'scripts/prepare-pages-preview.mjs',
-  'scripts/pages-release-lib.mjs', 'scripts/verify-pages-deploy-tree.mjs', 'scripts/verify-deployed-release.mjs',
+  'scripts/pages-release-lib.mjs', 'scripts/verify-pages-deploy-tree.mjs', 'scripts/verify-deployed-release.mjs', 'scripts/verify-media-playback.mjs',
   'scripts/copy-dist.mjs', 'scripts/build-engine.mjs', 'scripts/release-artifacts.mjs', 'scripts/deploy-pages.mjs', 'scripts/lint-theme.mjs',
   'scripts/theme-lint-baseline.json', 'scripts/generate-sbom.mjs',
   'scripts/test-sonic-gateway.mjs', 'scripts/test-auth-compatibility.mjs',
