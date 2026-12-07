@@ -1,0 +1,93 @@
+name: Package verified public beta
+
+on:
+  push:
+    branches: [delivery/public-beta-20261205]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: 424ad001b5267bed0c1dcf9664f8e6b2519f3451
+  PACKAGE: sonic-public-beta-424ad00
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build and verify the fixed source archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          corepack enable
+          corepack prepare pnpm@10.34.5 --activate
+          npm ci
+          pnpm --dir player install --frozen-lockfile
+          npm run build
+          node scripts/package-release.mjs
+          mkdir "$RUNNER_TEMP/$PACKAGE"
+          cd reports/release-readiness/artifacts
+          sha256sum -c "sonic-$CANDIDATE.tar.gz.sha256"
+          cp "sonic-$CANDIDATE.tar.gz" "$RUNNER_TEMP/$PACKAGE/"
+      - name: Package Pages Functions and the matching frontend
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/$PACKAGE"
+          tree=$(node --input-type=module -e 'import {buildPagesDeploymentTree} from "./scripts/pages-release-lib.mjs"; console.log(buildPagesDeploymentTree(process.cwd()).stagingRoot)')
+          tar -czf "$output/sonic-pages-424ad00.tar.gz" -C "$tree" .
+          cp dist/release.json "$output/"
+          npm run sbom
+          cp reports/sbom/sonic-player.cdx.json "$output/"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Engine and optional sidecar for Linux amd64
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/$PACKAGE"
+          jq -e --arg commit "$CANDIDATE" '.baseCommit == $commit and .releaseId == $commit and .dirty == false' dist/release.json
+          digest=$(jq -r .sourceDigest dist/release.json)
+          created=$(jq -r .buildTime dist/release.json)
+          docker build -t sonic-public-beta:424ad00 \
+            --build-arg SONIC_RELEASE_COMMIT="$CANDIDATE" --build-arg SONIC_RELEASE_ID="$CANDIDATE" \
+            --build-arg SONIC_SOURCE_DIGEST="$digest" --build-arg SONIC_BUILD_TIME="$created" --build-arg SONIC_RELEASE_DIRTY=false .
+          docker image inspect sonic-public-beta:424ad00 | jq -e --arg sha "$CANDIDATE" --arg digest "$digest" \
+            '.[0].Config.Labels | .["org.opencontainers.image.revision"] == $sha and .["tech.epocanvas.sonic.source-digest"] == $digest'
+          docker build -f Dockerfile.ncm -t sonic-ncm-beta:424ad00 .
+          docker save sonic-public-beta:424ad00 | gzip -1 > "$output/sonic-engine-424ad00.docker.tar.gz"
+          docker save sonic-ncm-beta:424ad00 | gzip -1 > "$output/sonic-ncm-424ad00.docker.tar.gz"
+          cd "$output"
+          sha256sum release.json sonic-*.tar.gz sonic-player.cdx.json > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ runner.temp }}/${{ env.PACKAGE }}/
+          retention-days: 90
+          compression-level: 0
+          if-no-files-found: error
+  verify:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+      - name: Verify the downloaded archives and load both images
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          gzip -t sonic-*.tar.gz
+          mkdir "$RUNNER_TEMP/source"
+          tar -xzf "sonic-$CANDIDATE.tar.gz" -C "$RUNNER_TEMP/source"
+          (cd "$RUNNER_TEMP/source" && node scripts/release-inputs.mjs --verify release.json --index release-files.json)
+          docker load -i sonic-engine-424ad00.docker.tar.gz
+          docker load -i sonic-ncm-424ad00.docker.tar.gz
+          docker image inspect sonic-public-beta:424ad00 sonic-ncm-beta:424ad00 >/dev/null
