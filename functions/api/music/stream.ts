@@ -412,6 +412,11 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
 
     // 1. Handle upstream HTTP error statuses explicitly BEFORE content-type checks,
     //    never relaying upstream HTML/XML error bodies and never caching non-200/206 responses.
+    if (request.method === 'HEAD' && (status === 405 || status === 501)) {
+      void upstream.body?.cancel().catch(() => {});
+      return new Response(null, { status: 405, headers: corsHeaders({ Allow: 'GET', 'Cache-Control': 'no-store' }) });
+    }
+
     if (status === 416) {
       upstream.body?.cancel().catch(() => {});
       recordStreamMetric('err_416');

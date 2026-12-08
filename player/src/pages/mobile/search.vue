@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { anySignal, timeoutSignal } from '@/utils/abortSignals'
+import { mapSonicTrackToRecommendSong } from '@/api/recommend'
 import { cloudSearch, searchSuggest, searchDefault, searchHotDetail, playlistTrackAll } from '@/api'
 import LazyImage from '@/components/Ui/LazyImage.vue'
 import Pagination from '@/components/Ui/Pagination.vue'
@@ -20,7 +21,6 @@ import {
   transformSearchSongs,
   transformSearchPlaylists,
   transformSearchMVs,
-  normalizeDurationMs,
   type SongData,
   type PlaylistData,
   type MVData,
@@ -293,33 +293,7 @@ const fetchSongs = async (signal: AbortSignal, generation: number, nocache: bool
     const rawTracks = Array.isArray(sonicRes?.data?.tracks) ? sonicRes.data.tracks : []
     const tracks = rawTracks.filter(isSearchTrackAvailable)
     if (tracks.length > 0) {
-      state.songs = tracks.map((t: any) => ({
-        id: t.platformId || t.id,
-        name: t.title || t.name,
-        artist: t.artist,
-        // 保留真实歌手 ID；缺失时留空，由列表降级为纯文本展示
-        artistId: t.artistId ?? undefined,
-        artists: t.artistId ? [{ id: t.artistId, name: t.artist || '' }] : undefined,
-        album: t.album || '',
-        albumId: 0,
-        cover: formatCoverUrl(t.cover || t.coverUrl || t.artistPic || '', { size: 300, artist: t.artist }),
-        duration: normalizeDurationMs(t.duration),
-        dt: normalizeDurationMs(t.duration),
-        url: t.streamUrl || `/api/music/stream?id=${encodeURIComponent(t.platformId || t.id)}&title=${encodeURIComponent(t.title || '')}&artist=${encodeURIComponent(t.artist || '')}`,
-        sha: t.sha || '',
-        mediaMetadataVerified: t.mediaMetadataVerified === true,
-        qualityBadge: t.qualityBadge || undefined,
-        qualities: t.qualities || [],
-        sources: t.sources || [],
-        streamType: t.streamType || (t.platform === 'netease' && t.isVip ? 'trial' : undefined),
-        trialDuration: t.trialDuration,
-        resolvedSource: t.resolvedSource,
-        resolvedId: t.resolvedId,
-        resolvedPlatformId: t.resolvedPlatformId,
-        resolvedTitle: t.resolvedTitle,
-        resolvedArtist: t.resolvedArtist,
-        liked: false,
-      }))
+      state.songs = tracks.map(mapSonicTrackToRecommendSong)
       const known = sonicRes?.data?.totalKnown !== false && tracks.length === rawTracks.length
       const total = known ? sonicRes?.data?.total ?? tracks.length :
         unknownSearchNavigationTotal(state.songPage, state.songPageSize, tracks.length, sonicRes.data.hasMore)

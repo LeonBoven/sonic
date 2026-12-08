@@ -151,6 +151,25 @@ describe('release follow-up scoped stream cache retry', () => {
     await complete.arrayBuffer()
   })
 
+  it('plays the requested Kugou recording without substituting other matches or guessing completeness from bitrate', async () => {
+    const calls: string[] = []
+    const url = 'https://sharefs.kugou.com/instrumental.mp3'
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      const target = new URL(String(input))
+      calls.push(target.hostname)
+      if (target.hostname === 'm.kugou.com') return Response.json({ url, fileSize: 4196092, timeLength: 262 })
+      throw new Error('An unrelated lookup should not delay an available recording')
+    }))
+    const settings = { SONIC_CONTENT_POLICY: 'strict-allowlist', SONIC_ALLOWED_SOURCES: 'kugou,qq,kuwo', SONIC_ENABLE_FREE_CROSS_MATCH: '1' }
+    const sample = { source: 'kugou', id: '9F73B710E90D7E9B156A738B9F100058', title: '在你的身边 (伴奏)', artist: '盛哲', durationSec: 262 }
+    const result = await resolvePlayableStream(sample, settings)
+    expect(result).toMatchObject({ url, resolvedId: sample.id, resolvedSource: 'kugou', size: 4196092 })
+    expect(result?.streamType).toBeUndefined()
+    expect(result?.attempts.every(attempt => attempt.ok)).toBe(true)
+    expect(calls).toEqual(['m.kugou.com'])
+    expect((await resolvePlayableStream({ ...sample, allowTrial: false }, settings))?.url).toBe('')
+  })
+
   it('uses explicit trial metadata for the requested provider ID and keeps caller-supplied labels out of the evidence', async () => {
     const nativeEnv = {
       SONIC_CONTENT_POLICY: 'strict-allowlist', SONIC_ALLOWED_SOURCES: 'netease',

@@ -105,10 +105,11 @@ const advancePlaybackGeneration = () => {
 }
 /** 起播看门狗：上游返回响应头后挂起不发送音频时，媒体元素不会触发 error，需主动收敛错误态 */
 let startupWatchdog: ReturnType<typeof setTimeout> | null = null
-const STARTUP_WATCHDOG_MS = 8000
+// Allow the gateway its default 12-second resolver budget before declaring a stall.
+const STARTUP_WATCHDOG_MS = 14000
 let activeMediaSourceUrl = ''
 let activeDirectGatewayUrl = ''
-let pendingMediaStart: { generation: number } | undefined
+let pendingMediaStart: { generation: number; reject: (error: Error) => void } | undefined
 let recoveringPlaybackGeneration: number | undefined
 
 const isUnitTestRuntime = (): boolean =>
@@ -862,10 +863,16 @@ export const useAudioStore = defineStore('audio', {
     },
 
     async _playMedia(generation: number) {
-      const start = { generation }
-      pendingMediaStart = start
+      // Route a stalled play() through the same catch path as a decoder failure.
+      // This also wakes the caller when the direct URL's proxy retry stalls.
+      let start: typeof pendingMediaStart
+      const started = new Promise<void>((resolve, reject) => {
+        start = { generation, reject }
+        pendingMediaStart = start
+        this.audio.audio!.play().then(resolve, reject)
+      })
       try {
-        await this.audio.audio!.play()
+        await started
       } finally {
         if (pendingMediaStart === start) pendingMediaStart = undefined
       }
@@ -935,6 +942,15 @@ export const useAudioStore = defineStore('audio', {
         if (song && !song.isLocal && status !== 429 &&
             (songSourceAttemptMap.get(songKey) || 0) < Math.min(remainingCandidates, sourceRetryLimit(song))) {
           await this.refreshAndReplay(true)
+          return
+        }
+
+        // A single mapped source may recover from a temporary gateway outage.
+        // Retry once, including when the diagnostic range already succeeds.
+        if (song && !song.isLocal && remainingCandidates === 0 && !songSourceAttemptMap.has(songKey) &&
+            (status === 200 || status === 206 || [502, 503, 504].includes(status))) {
+          songSourceAttemptMap.set(songKey, 1)
+          await this.refreshAndReplay()
           return
         }
 
@@ -1208,6 +1224,9 @@ export const useAudioStore = defineStore('audio', {
         metadataControllers.delete(controller)
       }
       if (generation !== playbackGeneration || songPlaybackKey(this.audio.currentSong) !== songKey) return url
+      // A metadata request can fail while the same gateway serves ranged GETs.
+      // The media request still goes through the gateway's normal access checks.
+      if ([404, 405, 501, 502, 503, 504].includes(response.status)) return mediaUrl
       if (!response.ok) {
         const error = new Error(
           `Gateway stream HTTP ${response.status}${response.status === 429 ? ' rate limited' : ''}`,
@@ -1290,11 +1309,8 @@ export const useAudioStore = defineStore('audio', {
         // stream from leaving the UI in a pending state.
         if (audio.readyState >= 3) return
         const timeout = new Error('playback startup timeout')
-        if (activeDirectGatewayUrl) {
-          void this._recoverPlaybackError(timeout, generation, songKey)
-        } else {
-          this._finishPlaybackFailure(timeout, 0, true)
-        }
+        if (pendingMediaStart?.generation === generation) pendingMediaStart.reject(timeout)
+        else void this._recoverPlaybackError(timeout, generation, songKey)
       })
     },
 

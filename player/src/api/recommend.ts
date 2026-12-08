@@ -103,9 +103,11 @@ export function mapSonicTrackToRecommendSong(t: any): RecommendSongItem {
   const artist = t.artist || ''
   const durMs = normalizeDurationMs(t.duration)
   const preferred = t.sources?.[0]
-  const platform = t.platform && t.platform !== 'sonic' ? t.platform : preferred?.platform
+  const provider = t.platform || t.source
+  const useMappedSource = (!provider || provider === 'sonic') && preferred?.platform && preferred.platformId
+  const platform = useMappedSource ? preferred.platform : provider
   const streamParams = new URLSearchParams({
-    id: String(platform === preferred?.platform && t.platform === 'sonic' ? preferred.platformId : rawId),
+    id: String(useMappedSource ? preferred.platformId : rawId),
     title, artist,
   })
   if (platform) streamParams.set('source', platform)
@@ -136,7 +138,8 @@ export function mapSonicTrackToRecommendSong(t: any): RecommendSongItem {
     resolvedPlatformId: t.resolvedPlatformId,
     resolvedTitle: t.resolvedTitle,
     resolvedArtist: t.resolvedArtist,
-    streamType: t.streamType || undefined,
+    streamType: t.streamType || (t.platform === 'netease' && t.isVip ? 'trial' : undefined),
+    trialDuration: t.trialDuration,
     liked: false,
     canonicalTrackId: t.canonicalTrackId,
     edition: t.edition,

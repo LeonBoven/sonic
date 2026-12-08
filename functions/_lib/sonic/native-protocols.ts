@@ -704,7 +704,8 @@ async function resolveKugouSingleStream(
   const res = await nativeFetch(`https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${encodeURIComponent(cleanHash)}`, {
     headers,
     signal,
-  }, 5000);
+  }, Math.min(getSonicConfig(env).timeoutMs, 9000));
+  if (res.status === 429 || res.status >= 500) throw new Error(`Music provider HTTP ${res.status}`);
   if (!res.ok) return null;
   const json = await readBoundedProviderJson(res);
   if (!json?.url || typeof json.url !== 'string') return null;
@@ -731,7 +732,8 @@ async function resolveKuwoSingleStream(
         Referer: 'https://www.kuwo.cn/',
       },
       signal,
-    }, 5000);
+    }, Math.min(getSonicConfig(env).timeoutMs, 9000));
+  if (antiRes.status === 429 || antiRes.status >= 500) throw new Error(`Music provider HTTP ${antiRes.status}`);
   if (!antiRes.ok) return null;
   const rawUrl = (await readBoundedProviderText(antiRes, 8192)).trim();
   if (!rawUrl.startsWith('http')) return null;
@@ -742,39 +744,23 @@ async function resolveKuwoSingleStream(
   }
 
   const finalUrl = toHttpsIfSafe(rawUrl);
-  // Verify byte length via 1-byte Range probe to guarantee full-length real audio (>= 350 KB)
-  try {
-    const probe = await safeFetch(
-    finalUrl,
-    {
-      headers: { Range: 'bytes=0-0', Referer: 'https://www.kuwo.cn/', 'User-Agent': DESKTOP_UA },
-      signal,
-    },
-    {
-      allowHttp: false,
-      allowedDomains: ['kuwo.cn'],
-      maxRedirects: 1,
-      timeoutMs: 4000,
-      maxBytes: 64 * 1024,
-    },
-  );
-    const cr = probe.headers.get('content-range') || '';
-    const cl = probe.headers.get('content-length') || '';
-    probe.body?.cancel?.().catch(() => {});
-    const m = cr.match(/\/(\d+)$/);
-    const totalBytes = m ? parseInt(m[1], 10) : parseInt(cl, 10) || 0;
-    if ((probe.status !== 200 && probe.status !== 206) || totalBytes < 350_000) {
-      return null;
-    }
-    return {
-      url: finalUrl,
-      size: totalBytes,
-      via: viaLabel(env, 'kuwo-antiserver'),
-    };
-  } catch {
-    signal?.throwIfAborted();
-    return null;
-  }
+  // Detect the provider's short rights notice before admitting this recording.
+  const probe = await safeFetch(finalUrl, {
+    headers: { Range: 'bytes=0-0', Referer: 'https://www.kuwo.cn/', 'User-Agent': DESKTOP_UA },
+    signal,
+  }, {
+    allowHttp: false,
+    allowedDomains: ['kuwo.cn'],
+    maxRedirects: 1,
+    timeoutMs: 4000,
+    maxBytes: 64 * 1024,
+  });
+  void probe.body?.cancel().catch(() => {});
+  if (probe.status === 429 || probe.status >= 500) throw new Error(`Kuwo media HTTP ${probe.status}`);
+  const cr = probe.headers.get('content-range') || '';
+  const totalBytes = Number(cr.match(/\/(\d+)$/)?.[1] || probe.headers.get('content-length')) || 0;
+  if ((probe.status !== 200 && probe.status !== 206) || totalBytes < 350_000) return null;
+  return { url: finalUrl, size: totalBytes, via: viaLabel(env, 'kuwo-antiserver') };
 }
 
 export function evaluateStreamTypeByRelativeBytes(
@@ -1250,8 +1236,6 @@ async function resolvePlayableStreamWithinBudget(
       } else if (allowTrial && cleanSource === 'qq' && cfg.enableQq) {
         const qq = await resolveQQSingleStream(cleanId, env, signal);
         if (qq?.url) {
-          const probe = await probeStreamPhysicalQuality(qq.url, 'https://y.qq.com/', 2000, opts.durationSec, nominalBr, signal, env);
-          const isFull = probe.streamType === 'full';
           attempts.push({ provider: pLabel, via: qq.via, ok: true, ms: Date.now() - pStart });
           const out: ResolvedStreamInfo = {
             url: qq.url,
@@ -1267,30 +1251,22 @@ async function resolvePlayableStreamWithinBudget(
             attempts,
             resolvedSource: 'qq',
             resolvedId: cleanId,
-
           };
-          if (isFull) {
-            signal?.throwIfAborted();
+          signal?.throwIfAborted();
           await putSonicCachedJson('stream-url-v1', cacheId, out, 480, 1200, env);
-            return out;
-          } else if (allowTrial) {
-            fallbackCandidate = out;
-          }
+          return out;
         }
         attempts.push({ provider: pLabel, via: viaLabel(env, 'qq-vkey'), ok: false, ms: Date.now() - pStart, error: 'Empty vkey purl (region or VIP restricted)' });
       } else if (allowTrial && cleanSource === 'kugou' && cfg.enableKugou) {
         const kg = await resolveKugouSingleStream(cleanId, env, signal);
         if (kg?.url) {
-          const probe = await probeStreamPhysicalQuality(kg.url, 'https://m.kugou.com/', 2000, opts.durationSec, nominalBr, signal, env);
-          const sizeEval = typeof kg.size === 'number' ? evaluateStreamTypeByRelativeBytes(kg.size, opts.durationSec, nominalBr) : null;
-          const isFull = probe.streamType === 'full' || sizeEval?.streamType === 'full';
           attempts.push({ provider: pLabel, via: kg.via, ok: true, ms: Date.now() - pStart });
           const out: ResolvedStreamInfo = {
             url: kg.url,
             provider: pLabel,
             via: kg.via,
             isTrial: false,
-            size: probe.totalBytes || kg.size,
+            size: kg.size,
             contentType: 'audio/mpeg',
             corsSafe: true,
             degraded: false,
@@ -1299,15 +1275,12 @@ async function resolvePlayableStreamWithinBudget(
             attempts,
             resolvedSource: 'kugou',
             resolvedId: cleanId,
-
           };
-          if (isFull) {
-            signal?.throwIfAborted();
+          // Normal playback can use this exact provider recording at its native bitrate.
+          // Only explicit provider evidence can satisfy a full-download request.
+          signal?.throwIfAborted();
           await putSonicCachedJson('stream-url-v1', cacheId, out, 480, 1200, env);
-            return out;
-          } else if (allowTrial) {
-            fallbackCandidate = out;
-          }
+          return out;
         }
         attempts.push({ provider: pLabel, via: viaLabel(env, 'kugou-playinfo'), ok: false, ms: Date.now() - pStart, error: 'Empty playInfo url (VIP or region restricted)' });
       } else if (allowTrial && cleanSource === 'kuwo' && cfg.enableKuwo) {
