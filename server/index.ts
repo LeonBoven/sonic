@@ -172,11 +172,17 @@ function buildRuntimeEnv(overrides?: Partial<AppEnv>): AppEnv {
   return env as AppEnv;
 }
 
-// Node performs its own DNS lookup before every upstream hop. The shared safeFetch keeps
-// an allowlist check for Cloudflare, where hostname resolution is not observable.
-setSafeFetchHostResolver(async (hostname: string) => {
-  const records = await dns.lookup(hostname, { all: true, verbatim: true });
-  return records.map((record) => record.address);
+// Requests currently resolving the same CDN share the OS lookup. A subsequent
+// request (including a redirect) must still resolve and validate its own hop.
+const pendingHostLookups = new Map<string, Promise<string[]>>();
+setSafeFetchHostResolver((hostname: string) => {
+  const pending = pendingHostLookups.get(hostname);
+  if (pending) return pending;
+  const lookup = dns.lookup(hostname, { all: true, verbatim: true })
+    .then(records => records.map(record => record.address))
+    .finally(() => pendingHostLookups.delete(hostname));
+  pendingHostLookups.set(hostname, lookup);
+  return lookup;
 });
 
 async function sendWebResponse(res: http.ServerResponse, webResp: Response, isHead: boolean, mediaBody = false): Promise<void> {

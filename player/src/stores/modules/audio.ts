@@ -133,6 +133,12 @@ const mediaSourceMatches = (audio: HTMLAudioElement): boolean => {
   return assigned === activeMediaSourceUrl && (!current || current === activeMediaSourceUrl)
 }
 
+// QQ and Kuwo require provider headers and are always served by the gateway.
+const requiresMediaProxy = (url: string) => {
+  const source = streamSourcePair(url)?.platform
+  return source === 'qq' || source === 'kuwo'
+}
+
 const clearStartupWatchdog = () => {
   if (startupWatchdog !== null) {
     clearTimeout(startupWatchdog)
@@ -882,6 +888,10 @@ export const useAudioStore = defineStore('audio', {
       this._loadAudioSrc(url, force)
       activeDirectGatewayUrl = musicStreamUrl(gatewayUrl) && !musicStreamUrl(url) ? gatewayUrl : ''
       await this._playMedia(generation)
+      const song = this.audio.currentSong
+      if (generation === playbackGeneration && song && requiresMediaProxy(gatewayUrl) && !isUnitTestRuntime()) {
+        void this._probeStreamMetadata(song)
+      }
     },
 
     async _recoverPlaybackError(error: unknown, generation: number, songKey: string) {
@@ -1206,6 +1216,10 @@ export const useAudioStore = defineStore('audio', {
       const gateway = musicStreamUrl(url)
       if (!gateway || typeof fetch === 'undefined' || typeof window === 'undefined' || isUnitTestRuntime() || /jsdom/i.test(navigator.userAgent || '')) return url
 
+      if (requiresMediaProxy(url)) {
+        gateway.searchParams.set('mode', 'proxy')
+        return gateway.pathname + gateway.search
+      }
       const useDirect = preferDirect && useSettingsStore().preferDirectPlayback
       if (useDirect) gateway.searchParams.set('mode', 'playback')
       else if (gateway.searchParams.get('mode') === 'playback') gateway.searchParams.delete('mode')

@@ -1183,7 +1183,7 @@ export function isSafeFetchCapacityError(error: unknown): error is SafeFetchCapa
   return error instanceof SafeFetchCapacityError;
 }
 
-async function assertResolvedHostIsPublic(url: URL): Promise<void> {
+async function assertResolvedHostIsPublic(url: URL, deadline: number): Promise<void> {
   if (!safeFetchHostResolver) return;
   const hostname = url.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (isValidIpLiteral(hostname)) return;
@@ -1194,10 +1194,12 @@ async function assertResolvedHostIsPublic(url: URL): Promise<void> {
     addresses = await Promise.race([
       safeFetchHostResolver(hostname),
       new Promise<string[]>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('dns timeout')), 2000);
+        const waitMs = Math.max(1, Math.min(5000, deadline - Date.now()));
+        timer = setTimeout(() => reject(new DOMException('DNS resolution timeout', 'TimeoutError')), waitMs);
       }),
     ]);
-  } catch {
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'TimeoutError') throw error;
     throw new Error('SSRF check rejected: DNS resolution failed');
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -1394,7 +1396,7 @@ export async function safeFetch(
         throw new Error(`SSRF check rejected: ${valResult.error}`);
       }
       sensitive = sensitive || hasSensitiveMediaQuery(valResult.url);
-      await assertResolvedHostIsPublic(valResult.url);
+      await assertResolvedHostIsPublic(valResult.url, deadline);
 
       // Header security: never forward client credentials, cookies or Sonic identity
       // context to an external target.

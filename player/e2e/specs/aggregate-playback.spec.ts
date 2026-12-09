@@ -54,3 +54,19 @@ for (const scenario of ['single', 'stalled primary', 'stalled proxy', 'HEAD unsu
     await testInfo.attach('playing-instrumental', { body: await page.screenshot(), contentType: 'image/png' })
   })
 }
+
+test('QQ starts its ranged media request before optional metadata', async ({ page }) => {
+  const track = { ...primary, platform: 'qq', title, artist, duration: 262 }
+  const events: string[] = []
+  await page.route(/\/api\/sonic\/search\/(smart|nexus)\?/, route =>
+    route.fulfill({ json: { data: { tracks: [track], total: 1, totalKnown: true } } }))
+  await page.route('**/api/music/stream?**', route => {
+    events.push(route.request().method())
+    return route.continue()
+  })
+  await page.goto('/#/search?q=' + encodeURIComponent(title))
+  await page.getByTestId('song-row-' + track.platformId).click()
+  await expect.poll(async () => (await getAudio(page))?.currentTime || 0).toBeGreaterThan(0.4)
+  expect(events[0]).toBe('GET')
+  await expect.poll(() => events.includes('HEAD')).toBe(true)
+})
