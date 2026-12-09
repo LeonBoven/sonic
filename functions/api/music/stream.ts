@@ -80,7 +80,10 @@ const VALID_UNSATISFIABLE_CONTENT_RANGE = /^bytes \*\/(\d+)$/i;
 async function hasQqMp4Header(target: URL, signal: AbortSignal): Promise<boolean> {
   const probe = await safeFetch(target, {
     headers: { Range: 'bytes=0-31', Referer: 'https://y.qq.com/' }, signal,
-  }, { allowedDomains: [target.hostname], allowHttp: false, maxRedirects: 0, maxBytes: 32, timeoutMs: 4000, pool: 'media' });
+  }, {
+    allowedDomains: [target.hostname], allowHttp: false, maxRedirects: 0, maxBytes: 32,
+    timeoutMs: 4000, bodyIdleTimeoutMs: 4000, bodyTotalTimeoutMs: 4000, pool: 'media',
+  });
   if (probe.status !== 206 || !/^bytes 0-31\/\d+$/i.test(probe.headers.get('content-range') || '')) {
     void probe.body?.cancel().catch(() => {});
     return false;
