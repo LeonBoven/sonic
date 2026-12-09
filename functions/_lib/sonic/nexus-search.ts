@@ -22,7 +22,7 @@ import { callLocalEngineJson, type CircuitState } from './local-engine';
 import { createRuntimeAbortBudget, UPSTREAM_TIMEOUT } from './request-budget';
 import { redactSensitiveString } from './observability';
 import { deterministicHash16 } from './recommend/track-canonical';
-import { classifyTrackEdition, extractCleanBaseTitle } from './recommend/text-norm';
+import { classifyTrackEdition, extractCleanBaseTitle, toSimplifiedChinese } from './recommend/text-norm';
 import { preferEdgeSearchSource } from './search-source-preference';
 import { restrictsSearchCaching } from './search-cache-policy';
 
@@ -180,6 +180,13 @@ async function searchNexusWithinBudget(
     });
   }
 
+  // Catalogs expect separate artist/title/edition terms. Preserve literal hyphens
+  // inside names and leave the user's displayed query and cache identity intact.
+  const editionQuery = query.trim().match(/^(.+?)\s+(伴奏|純音樂|纯音乐|instrumental|karaoke)\s*[-–—]\s*(.+)$/i);
+  const providerQuery = editionQuery
+    ? toSimplifiedChinese(`${editionQuery[3]} ${editionQuery[1]} ${editionQuery[2]}`)
+    : query;
+
   // Parallel Execution with timeout isolation & Promise.allSettled
   const results = await Promise.allSettled(
     activeProviders.map(async (provider) => {
@@ -187,7 +194,7 @@ async function searchNexusWithinBudget(
       const pLabel = formatProviderName(String(provider.name));
       try {
         signal?.throwIfAborted();
-        const tracks = await provider.search!(query, {
+        const tracks = await provider.search!(providerQuery, {
           page,
           count,
           env,
@@ -248,7 +255,7 @@ async function searchNexusWithinBudget(
   if (allRankedTracks.length === 0 && !signal?.aborted && config.enableGdstudio && gdstudioProvider.search) {
     const gStart = Date.now();
     try {
-      const gTracks = await gdstudioProvider.search(query, {
+      const gTracks = await gdstudioProvider.search(providerQuery, {
         page,
         count,
         platform: options.platform,
