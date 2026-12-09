@@ -8,8 +8,8 @@ permissions:
   contents: read
 
 env:
-  CANDIDATE: 3265fdbbd13786c3012be583cb622fbebbd9651b
-  PACKAGE: sonic-public-beta-3265fdb
+  CANDIDATE: 485374c586a95560cac65c39c96d3d775b8e2ce6
+  PACKAGE: sonic-public-beta-485374c
 
 jobs:
   package:
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           output="$RUNNER_TEMP/$PACKAGE"
           tree=$(node --input-type=module -e 'import {buildPagesDeploymentTree} from "./scripts/pages-release-lib.mjs"; console.log(buildPagesDeploymentTree(process.cwd()).stagingRoot)')
-          tar -czf "$output/sonic-pages-3265fdb.tar.gz" -C "$tree" .
+          tar -czf "$output/sonic-pages-485374c.tar.gz" -C "$tree" .
           cp dist/release.json "$output/"
           npm run sbom
           cp reports/sbom/sonic-player.cdx.json "$output/"
@@ -55,14 +55,14 @@ jobs:
           jq -e --arg commit "$CANDIDATE" '.baseCommit == $commit and .releaseId == $commit and .dirty == false' dist/release.json
           digest=$(jq -r .sourceDigest dist/release.json)
           created=$(jq -r .buildTime dist/release.json)
-          docker build -t sonic-public-beta:3265fdb \
+          docker build -t sonic-public-beta:485374c \
             --build-arg SONIC_RELEASE_COMMIT="$CANDIDATE" --build-arg SONIC_RELEASE_ID="$CANDIDATE" \
             --build-arg SONIC_SOURCE_DIGEST="$digest" --build-arg SONIC_BUILD_TIME="$created" --build-arg SONIC_RELEASE_DIRTY=false .
-          docker image inspect sonic-public-beta:3265fdb | jq -e --arg sha "$CANDIDATE" --arg digest "$digest" \
+          docker image inspect sonic-public-beta:485374c | jq -e --arg sha "$CANDIDATE" --arg digest "$digest" \
             '.[0].Config.Labels | .["org.opencontainers.image.revision"] == $sha and .["tech.epocanvas.sonic.source-digest"] == $digest'
-          docker build -f Dockerfile.ncm -t sonic-ncm-beta:3265fdb .
-          docker save sonic-public-beta:3265fdb | gzip -1 > "$output/sonic-engine-3265fdb.docker.tar.gz"
-          docker save sonic-ncm-beta:3265fdb | gzip -1 > "$output/sonic-ncm-3265fdb.docker.tar.gz"
+          docker build -f Dockerfile.ncm -t sonic-ncm-beta:485374c .
+          docker save sonic-public-beta:485374c | gzip -1 > "$output/sonic-engine-485374c.docker.tar.gz"
+          docker save sonic-ncm-beta:485374c | gzip -1 > "$output/sonic-ncm-485374c.docker.tar.gz"
           cd "$output"
           sha256sum release.json sonic-*.tar.gz sonic-player.cdx.json > SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -88,6 +88,6 @@ jobs:
           mkdir "$RUNNER_TEMP/source"
           tar -xzf "sonic-$CANDIDATE.tar.gz" -C "$RUNNER_TEMP/source"
           (cd "$RUNNER_TEMP/source" && node scripts/release-inputs.mjs --verify release.json --index release-files.json)
-          docker load -i sonic-engine-3265fdb.docker.tar.gz
-          docker load -i sonic-ncm-3265fdb.docker.tar.gz
-          docker image inspect sonic-public-beta:3265fdb sonic-ncm-beta:3265fdb >/dev/null
+          docker load -i sonic-engine-485374c.docker.tar.gz
+          docker load -i sonic-ncm-485374c.docker.tar.gz
+          docker image inspect sonic-public-beta:485374c sonic-ncm-beta:485374c >/dev/null
