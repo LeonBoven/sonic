@@ -946,9 +946,9 @@ export const useAudioStore = defineStore('audio', {
         }
 
         // A single mapped source may recover from a temporary gateway outage.
-        // Retry once, including when the diagnostic range already succeeds.
-        if (song && !song.isLocal && remainingCandidates === 0 && !songSourceAttemptMap.has(songKey) &&
-            (status === 200 || status === 206 || [502, 503, 504].includes(status))) {
+        // A successful HTTP response followed by a decoder error is terminal.
+        if (song && !song.isLocal && !proxy && remainingCandidates === 0 && !songSourceAttemptMap.has(songKey) &&
+            [502, 503, 504].includes(status)) {
           songSourceAttemptMap.set(songKey, 1)
           await this.refreshAndReplay()
           return
