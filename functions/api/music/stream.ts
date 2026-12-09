@@ -75,6 +75,22 @@ function streamRateLimitResponse(retryAfter: string | null): Response {
 const VALID_PARTIAL_CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
 const VALID_UNSATISFIABLE_CONTENT_RANGE = /^bytes \*\/(\d+)$/i;
 
+// QQ's media CDN sometimes labels an MPEG-4 file as a form response, even on
+// seek requests. Verify its file header independently of the caller's offset.
+async function hasQqMp4Header(target: URL, signal: AbortSignal): Promise<boolean> {
+  const probe = await safeFetch(target, {
+    headers: { Range: 'bytes=0-31', Referer: 'https://y.qq.com/' }, signal,
+  }, { allowedDomains: [target.hostname], allowHttp: false, maxRedirects: 0, maxBytes: 32, timeoutMs: 4000, pool: 'media' });
+  if (probe.status !== 206 || !/^bytes 0-31\/\d+$/i.test(probe.headers.get('content-range') || '')) {
+    void probe.body?.cancel().catch(() => {});
+    return false;
+  }
+  const bytes = await probe.arrayBuffer();
+  if (bytes.byteLength !== 32 || new DataView(bytes).getUint32(0) < 16) return false;
+  const typeAndBrand = new TextDecoder().decode(new Uint8Array(bytes, 4, 8));
+  return /^ftyp(?:mp4[12]|M4A |isom)$/.test(typeAndBrand);
+}
+
 export async function onRequest({ request, env }: { request: Request; env: AppEnv }): Promise<Response> {
   if (request.method === 'OPTIONS') return handleOptions();
   if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -486,7 +502,19 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
     }
 
     // 2. Verify active-content safety on 2xx responses
-    if (!isMediaContentType(upstream.headers.get('content-type'))) {
+    const mime = upstream.headers.get('content-type');
+    let qqMp4 = false;
+    if (!targetParam && resolvedSource === 'qq' && (status === 200 || status === 206) &&
+        finalTargetUrl.hostname.endsWith('.stream.qqmusic.qq.com') &&
+        mime?.split(';')[0].trim().toLowerCase() === 'application/x-www-form-urlencoded') {
+      try {
+        qqMp4 = await hasQqMp4Header(finalTargetUrl, request.signal);
+      } catch (err) {
+        void upstream.body?.cancel().catch(() => {});
+        throw err;
+      }
+    }
+    if (!qqMp4 && !isMediaContentType(mime)) {
       upstream.body?.cancel().catch(() => {});
       const engineFallback = await tryLocalEngineStreamFallback();
       if (engineFallback) return engineFallback;
@@ -570,6 +598,7 @@ async function serveStream(request: Request, env: AppEnv): Promise<Response> {
     if (!headers.has('Accept-Ranges')) {
       headers.set('Accept-Ranges', 'bytes');
     }
+    if (qqMp4) headers.set('Content-Type', 'audio/mp4');
     if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/octet-stream');
     headers.set('Cache-Control', streamCacheControl(finalTargetUrl, upstream.headers, status, upstreamSensitive));
     headers.set('Referrer-Policy', 'no-referrer');

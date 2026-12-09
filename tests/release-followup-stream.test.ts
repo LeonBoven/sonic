@@ -151,6 +151,34 @@ describe('release follow-up scoped stream cache retry', () => {
     await complete.arrayBuffer()
   })
 
+  it.each([true, false])('validates the QQ file signature before relabelling a seek response (MP4=%s)', async valid => {
+    const settings = { SONIC_CONTENT_POLICY: 'strict-allowlist', SONIC_ALLOWED_SOURCES: 'qq' }
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      if (new URL(String(input)).hostname === 'u.y.qq.com') {
+        return Response.json({req_0: {data: {midurlinfo: [{purl: 'sample.m4a'}], sip: ['https://ws.stream.qqmusic.qq.com/']}}})
+      }
+      const range = new Headers(init.headers).get('range')!
+      calls.push(range)
+      const header = new Uint8Array(32)
+      header[3] = 32
+      header.set(new TextEncoder().encode(valid ? 'ftypmp42' : '<html>  '), 4)
+      const first = range === 'bytes=0-31'
+      return new Response(first ? header : new Uint8Array([3, 4]), { status: 206, headers: {
+        'Content-Range': first ? 'bytes 0-31/2000' : 'bytes 200-201/2000', 'Content-Type': 'application/x-www-form-urlencoded',
+      } })
+    }))
+    const seek = new Request('https://sonic.test/api/music/stream?source=qq&id=sample', { headers: { Range: 'bytes=200-201' } })
+    const r = await stream({ request: seek, env: settings })
+    expect(r.status).toBe(valid ? 206 : 415)
+    expect(calls).toEqual(['bytes=200-201', 'bytes=0-31'])
+    if (valid) {
+      expect(r.headers.get('content-type')).toBe('audio/mp4')
+      expect(r.headers.get('content-range')).toBe('bytes 200-201/2000')
+      expect([...new Uint8Array(await r.arrayBuffer())]).toEqual([3, 4])
+    }
+  })
+
   it('plays the requested Kugou recording without substituting other matches or guessing completeness from bitrate', async () => {
     const calls: string[] = []
     const url = 'https://sharefs.kugou.com/instrumental.mp3'
